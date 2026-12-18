@@ -21,7 +21,7 @@
 
   // 選択肢 → 画面に出す内容
   function describe(c) {
-    if (c.type === 'heal') return { kind: 'aid', color: '#5aa9ff', icon: '癒', name: '休憩', desc: 'HPを40回復', rows: [] };
+    if (c.type === 'heal') return { kind: 'aid', color: '#2fd45f', icon: '癒', name: '休憩', desc: 'HPを40回復', rows: [] };
     if (c.type === 'gauge') return { kind: 'aid', color: '#ff3d8b', icon: '服', name: '一服', desc: 'ドパゲージが満タンに', rows: [] };
     if (c.type === 'score') return { kind: 'aid', color: '#ffd84a', icon: '賞', name: '原稿料', desc: 'スコア +3,000', rows: [] };
     const d = def(c.id), kind = kindOf(c.id), old = c.lv - (c.step || 1), base = { kind, line: c.line, color: line(c.line).color, icon: d.icon };

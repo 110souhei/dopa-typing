@@ -10,7 +10,7 @@
   const INK = '#0b0a10';
   // 弾や効果の色は、アイテムの系統の色にそろえる
   const SPEED = LINES.speed.color, EXACT = LINES.exact.color, DEFEND = LINES.defend.color;
-  const HP = '#4b9bff', XP = '#2fd45f';
+  const HP = '#2fd45f', XP = '#4b9bff';
 
   // コンボで蛍光マーカーの色が変わる
   const TIERS = [[300, 'rainbow'], [200, '#ff3d8b'], [120, '#ff9a2e'], [60, '#35d0ff'], [25, '#3dffa2'], [0, '#f4ff3a']];
@@ -41,7 +41,7 @@
       this.w = w; this.h = h; this.dpr = dpr;
       this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr);
       this.S = this.mini?.scale ?? Math.min(w / 1240, h / 860);
-      this.cx = w / 2; this.cy = h * (this.mini ? 0.5 : 0.405);
+      this.cx = w / 2; this.cy = h * (this.mini ? 0.5 : 0.46);
       this.px = this.S * dpr;
       this.sprites = new Map();
       this.paper = document.createElement('canvas');
@@ -280,7 +280,7 @@
       g.globalCompositeOperation = 'lighter';
       for (const m of w.gems) {
         if (m.heal) { g.globalCompositeOperation = 'source-over'; this.stamp(this.glyphSprite('♥', HP, 26), m.x, m.y); g.globalCompositeOperation = 'lighter'; continue; }
-        const big = m.v >= 3, c = big ? '#8dffa4' : XP, r = big ? 6.8 : 4.4;
+        const big = m.v >= 3, c = big ? '#9cc8ff' : XP, r = big ? 6.8 : 4.4;
         if (m.spd > 200) { const d = Math.hypot(m.x, m.y) || 1; g.strokeStyle = c; g.globalAlpha = 0.4; g.lineWidth = r; g.beginPath(); g.moveTo(m.x, m.y); g.lineTo(m.x + (m.x / d) * m.spd * 0.035, m.y + (m.y / d) * m.spd * 0.035); g.stroke(); g.globalAlpha = 1; }
         g.fillStyle = c; g.save(); g.translate(m.x, m.y); g.rotate(Math.PI / 4 + t * 3); g.fillRect(-r * 0.75, -r * 0.75, r * 1.5, r * 1.5); g.restore();
       }

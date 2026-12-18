@@ -507,7 +507,7 @@
         case 'boss': {
           e.life += dt;
           if (e.life <= 70) { // 左右どちらかに陣取る。長引くと突っ込んでくる
-            const tx = e.dir * (e.final ? 300 : 270) - e.x, ty = -40 + Math.sin(e.life * 0.7) * 75 - e.y, l = Math.hypot(tx, ty) || 1;
+            const tx = e.dir * (e.final ? 300 : 270) - e.x, ty = -70 + Math.sin(e.life * 0.7) * 60 - e.y, l = Math.hypot(tx, ty) || 1;
             const ease = Math.min(1, l / 40);
             vx = (tx / l) * ease; vy = (ty / l) * ease;
             if (l > 160) spd *= 2.2;

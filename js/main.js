@@ -6,7 +6,7 @@
 
   const R = new Renderer($('#cv'));
   let screen = 'title', world = null, stream = null, matcher = null;
-  let cursor = 0, phraseMiss = false, phraseKeys = 0, lastKeyAt = 0, started = false;
+  let cursor = 0, phraseMiss = false, phraseKeys = 0, started = false;
   let timeScale = 1, rampT = 0, slowT = 0, missMap = {}, rerolls = 0, swallowN = false;
   let notice = null, gained = [], fresh = []; // 画面に戻ったら知らせること
 
@@ -116,7 +116,6 @@
   function type(ch) {
     if (world.state !== 'run') return;
     if (!started) { started = true; $('#banner').className = ''; banner(WAVES[0].name, '文字化けを近づけるな'); Audio.mood(0.15, false); }
-    lastKeyAt = performance.now();
     if (swallowN && ch.toLowerCase() === 'n' && !matcher.typed) { swallowN = false; return; }
     swallowN = false;
     const want = matcher.nextKey;
@@ -140,7 +139,6 @@
     if (it.end && world.state === 'run') { const k = world.loopDone(); if (k) banner(stream.looping ? `${world.stats.loops + 1}周目` : '打ち切り！', `攻撃力 +${(5 * k).toFixed(k < 1 ? 1 : 0)}%`, 'loop'); }
     if (world.state !== 'run') return;
     setPhrase(cursor + 1);
-    openPending();
   }
 
   // ---- 文章の帯 ----
@@ -193,6 +191,16 @@
   const lockInput = ms => { locked = performance.now() + ms; };
   const isLocked = () => performance.now() < locked;
   const CODE = { Minus: '-', Comma: ',', Period: '.', Slash: '/', Space: ' ' };
+  // レベルアップと宝箱は勝手に開かず、スペースで開く。英文は空白もスペースで打つので「続けて2回」で区別する
+  let spaces = 0;
+  const spaceNeed = () => { const it = stream.at(cursor); return it.ascii || it.phrase.r.includes(' ') ? 2 : 1; };
+  function onSpace() { // true なら、文章の打鍵としては扱わない（ミスにもしない）
+    spaces++;
+    if (matcher.nextKey === ' ') return false;
+    const need = spaceNeed(), waiting = world.pendingLevels + world.pendingChests > 0;
+    if (waiting && spaces >= need) { spaces = 0; openPending(); }
+    return waiting || need === 1;
+  }
   let imeWarned = false;
   function keyOf(e) {
     if (e.key === 'Process' || e.key === 'Unidentified' || e.isComposing || e.keyCode === 229) {
@@ -216,7 +224,9 @@
       const ch = keyOf(e);
       if (ch === null) return;
       e.preventDefault();
-      if (!e.repeat) type(ch);
+      if (e.repeat) return;
+      if (ch !== ' ') spaces = 0; else if (onSpace()) return;
+      type(ch);
       return;
     }
     if (e.repeat) return;
@@ -239,10 +249,9 @@
   function backToPlay(ramp = 0.8) {
     document.activeElement?.blur();
     show('play'); rampT = ramp; timeScale = 0.12; Audio.unduck();
-    lastKeyAt = performance.now();
     drawSlots();
     for (const c of gained) document.querySelector(`#slots [data-id="${c.id}"]`)?.classList.add('got');
-    if (gained.length === 1) { const d = Items.describe(gained[0]); R.text(0, -84, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 30); }
+    if (gained.length === 1) { const d = Items.describe(gained[0]); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
     gained = [];
     if (notice) { banner(...notice); notice = null; }
   }
@@ -252,7 +261,7 @@
   $('#restart').onclick = () => startGame();
   $('#quit').onclick = $('#back').onclick = toTitle;
   $('#again').onclick = () => startGame();
-  $('#endless').onclick = () => { world.continueEndless(); Audio.unduck(); banner('エンドレス', 'どこまでも打て'); setPhrase(cursor + 1); backToPlay(); openPending(); };
+  $('#endless').onclick = () => { world.continueEndless(); Audio.unduck(); banner('エンドレス', 'どこまでも打て'); setPhrase(cursor + 1); backToPlay(); };
 
   // ---- 図鑑 ----
   let dexFrom = 'title';
@@ -274,7 +283,7 @@
     world.pendingLevels--;
     offer = world.choices(3);
     drawCards();
-    show('level'); lockInput(450); Audio.duck(9999); Audio.sfx.level();
+    show('level'); lockInput(450); Audio.duck(9999); Audio.sfx.ui();
   }
   function drawCards() {
     Preview.clear();
@@ -365,7 +374,7 @@
       case 'guard': S.guard(); break;
       case 'kill':
         S.kill(b);
-        if (b >= 10 && R.time > praiseT) { praiseT = R.time + 2.5; R.text(0, 108, b >= 25 ? `${b}体撃破!!` : b >= 16 ? '一網打尽！' : 'ごっそり！', '#f4ff3a', b >= 25 ? 44 : 32, 1.1); }
+        if (b >= 10 && R.time > praiseT && !$('#banner').getAnimations().length) { praiseT = R.time + 2.5; R.text(0, -112, b >= 25 ? `${b}体撃破!!` : b >= 16 ? '一網打尽！' : 'ごっそり！', '#f4ff3a', b >= 25 ? 44 : 32, 1.1); }
         break;
       case 'gem': S.gem(a); break;
       case 'phrase': S.phrase(a); if (a) pulse($('#panel'), 'perfect'); break;
@@ -423,7 +432,19 @@
   const cache = {};
   const put = (sel, v) => { if (cache[sel] !== v) { cache[sel] = v; $(sel).textContent = v; } };
   const width = (sel, v) => { const s = `${Math.round(v * 1000) / 10}%`; if (cache['w' + sel] !== s) { cache['w' + sel] = s; $(sel).style.width = s; } };
-  let comboShown = -1;
+  let comboShown = -1, waitShown = 0, levelShown = 0;
+  // 強化を選べることを、打っている文章のすぐ下で知らせる
+  function drawReady() {
+    const lv = world.pendingLevels, ch = world.pendingChests, n = lv + ch, box = $('#ready');
+    if (n !== waitShown) {
+      box.hidden = !n;
+      if (n > waitShown) { pulse(box, 'pop'); Audio.sfx.level(); if (lv > levelShown) R.text(0, -62, 'レベルアップ！', '#9cc8ff', 28, 1.4, 4); }
+      waitShown = n; levelShown = lv;
+    }
+    if (!n) return;
+    put('#ready span', `${spaceNeed() > 1 ? 'を2回押して' : 'を押して'}${!lv ? '宝箱を開ける' : ch ? '宝箱とレベルアップ' : 'レベルアップ'}`);
+    put('#ready b', n > 1 ? `×${n}` : '');
+  }
   function drawHud() {
     const w = world, s = w.stats, color = tierColor(w.combo, R.time);
     document.documentElement.style.setProperty('--hl', color);
@@ -450,6 +471,7 @@
       $('#combo').style.setProperty('--z', 1 + tierIndex(w.combo) * 0.09);
       if (up) pulse($('#combo b'), 'bump'); else pulse($('#combo'), 'drop');
     }
+    drawReady();
     const ready = w.burstReady;
     width('#gauge i', w.fever > 0 ? Math.min(1, w.fever / w.s.feverLen) : w.gaugeRatio);
     $('#gauge').classList.toggle('ready', ready);
@@ -470,8 +492,6 @@
         if (slowT > 0) { slowT -= real; sp *= 0.25; }
         acc += real * sp;
         while (acc >= STEP) { acc -= STEP; world.step(STEP); }
-        // 打つ手が止まっているときは、文節の途中でもレベルアップを出す
-        if ((world.pendingLevels || world.pendingChests) && now - lastKeyAt > 1300) openPending();
         Audio.mood(Math.min(1, 0.15 + world.combo / 160 + (world.boss ? 0.25 : 0)), world.fever > 0);
       }
       if (world) { R.draw(world, real, { key: matcher.nextKey }); drawHud(); }

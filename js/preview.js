@@ -76,7 +76,7 @@
         g.fillStyle = color; g.beginPath(); g.roundRect(x0, y - 8, Math.max(2, width * Math.min(1, ratio)), 16, 4); g.fill();
       };
       const say = (s, color, x = w / 2, yy = y - 24, size = 13, align = 'center') => { g.font = FONT.replace('13px', size + 'px'); g.textAlign = align; g.fillStyle = color; g.fillText(s, x, yy); };
-      const HP = '#4b9bff', XP = '#2fd45f', pop = k => 13 + 6 * Math.max(0, 1 - k * 5);
+      const HP = '#2fd45f', XP = '#4b9bff', pop = k => 13 + 6 * Math.max(0, 1 - k * 5);
       if (this.kind === 'hp') { // 敵に当たって減る。長いほど耐えられる
         const max = 100 + v, hp = Math.max(0, max - Math.floor((t % 5) / 0.6) * 24), k = (t % 5) % 0.6;
         bar(hp / max, HP, full * (max / 190));
@@ -84,7 +84,7 @@
       } else if (this.kind === 'regen') {
         const n = Math.floor((t % 6) / 0.75), k = (t % 0.75) / 0.75;
         bar((25 + n * v * 1.6) / 100, HP);
-        say('文節を打ち終えるたび', '#c9c3d2', w / 2, y - 24, 12); say(v ? `+${v}` : '回復なし', v ? '#8fc2ff' : '#8f8899', w / 2, y + 26, v ? pop(k) + 4 : 13);
+        say('文節を打ち終えるたび', '#c9c3d2', w / 2, y - 24, 12); say(v ? `+${v}` : '回復なし', v ? '#7dffa0' : '#8f8899', w / 2, y + 26, v ? pop(k) + 4 : 13);
       } else if (this.kind === 'guard') {
         const c = t % 5, hit = Math.floor(c / 0.8), k = (c % 0.8) / 0.8, left = Math.max(0, v - hit), broken = hit > v || (hit === v && v === 0 && c > 0.5);
         for (let i = 0; i < Math.max(1, v); i++) { g.beginPath(); g.arc(w / 2 + (i - (Math.max(1, v) - 1) / 2) * 20, y, 7, 0, TAU); if (i < left) { g.fillStyle = '#9fe8ff'; g.fill(); } else { g.strokeStyle = '#59526a'; g.lineWidth = 2; g.stroke(); } }
@@ -93,7 +93,7 @@
         const rate = (1 + v / 100) / 2.6, p = (t * rate) % 1, n = Math.floor(t * rate), dopa = this.kind === 'dopa';
         bar(p, dopa ? '#ff3d8b' : XP);
         say(dopa ? 'ドパゲージ' : '経験値', '#c9c3d2', w / 2, y - 24, 12);
-        say(n && p < 0.35 ? (dopa ? `解放！ ${8 + (lv || 0)}秒` : 'レベルアップ！') : '', dopa ? '#ff9ac2' : '#7dffa0', w / 2, y + 25, pop(p));
+        say(n && p < 0.35 ? (dopa ? `解放！ ${8 + (lv || 0)}秒` : 'レベルアップ！') : '', dopa ? '#ff9ac2' : '#9cc8ff', w / 2, y + 25, pop(p));
       }
     }
   }
