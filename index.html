@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0a10">
+<title>ドパタイピング</title>
+<meta name="description" content="打った文字が弾になるタイピングゲーム。好きな文章やフォルダを渡して、文字化けの群れから生き残れ。">
+<meta property="og:title" content="ドパタイピング">
+<meta property="og:description" content="打った文字が弾になるタイピングゲーム。好きな文章で遊べます。">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/font.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-screen="title">
+<canvas id="cv"></canvas>
+
+<!-- プレイ中の表示 -->
+<div id="hud" aria-hidden="true">
+  <div id="xp"><i></i><b>経験値</b><span id="lv"></span></div>
+  <div id="hud-l">
+    <div id="hp"><i></i><span>HP</span><b></b></div>
+    <div id="guards"></div>
+    <div id="slots"></div>
+    <div id="hud-lines"></div>
+  </div>
+  <div id="hud-c">
+    <div id="clock"></div>
+    <div id="wave"></div>
+    <div id="boss" hidden><div id="boss-name"></div><div id="boss-bar"><i></i></div><div id="boss-tip"></div></div>
+  </div>
+  <dl id="hud-r">
+    <div class="big"><dt>スコア</dt><dd id="h-score">0</dd></div>
+    <div><dt>撃破</dt><dd id="h-kills">0</dd></div>
+    <div><dt>打/分</dt><dd id="h-kpm">0</dd></div>
+    <div><dt>正確率</dt><dd id="h-acc">100%</dd></div>
+    <div><dt>周回</dt><dd id="h-loop">1</dd></div>
+  </dl>
+</div>
+<div id="banner" aria-hidden="true"></div>
+<div id="toast" role="status"></div>
+
+<div id="panel">
+  <div id="combo"><b>0</b><span>コンボ</span><em>×1.0</em><div id="flow" hidden><span></span><div><i></i></div></div></div>
+  <div id="line"><div id="strip"></div></div>
+  <div id="keys"><span class="done"></span><b class="next"></b><span class="rest"></span></div>
+  <div id="gauge"><i></i><span></span></div>
+  <div id="docname"></div>
+  <div id="docbar"><i></i></div>
+</div>
+
+<!-- タイトル -->
+<main id="title" class="screen">
+  <header>
+    <h1 aria-label="ドパタイピング"><span>ドパ</span><span>タイピング</span></h1>
+    <p>打った文字が、弾になる。<br>好きな文章を打ち続けて、文字化けの群れから生き残れ。</p>
+  </header>
+  <div class="cols">
+    <section id="edit">
+      <div class="row">
+        <label for="text">打つテキスト</label>
+        <div class="tools">
+          <button type="button" id="open">ファイルを開く</button>
+          <button type="button" id="open-dir">フォルダを開く</button>
+          <button type="button" id="sample">例文を入れる</button>
+          <button type="button" id="clear">空にする</button>
+          <input type="file" id="file" multiple hidden>
+          <input type="file" id="dir" webkitdirectory multiple hidden>
+        </div>
+      </div>
+      <div id="sheet">
+        <div id="files" hidden>
+          <div class="files-head"><b id="files-name"></b><button type="button" id="files-all">すべて選ぶ</button><button type="button" id="files-none">外す</button></div>
+          <ul></ul>
+          <details id="files-bad" hidden><summary></summary><div></div></details>
+        </div>
+        <textarea id="text" spellcheck="false" placeholder="ここに好きな文章を貼り付け。ファイルやフォルダのドロップもできます。&#10;（テキスト・Word・PDF・EPUB・HTML・Excel など）&#10;&#10;最後まで打ったら、また最初から。&#10;空のままなら、用意した文章がランダムで出ます。"></textarea>
+      </div>
+      <div id="status" role="status"></div>
+      <div id="preview" hidden></div>
+    </section>
+    <aside>
+      <button type="button" id="start"><b>はじめる</b><kbd>Ctrl + Enter</kbd></button>
+      <fieldset id="diff"><legend>難易度</legend></fieldset>
+      <fieldset class="opts"><legend>打ち方</legend>
+        <label><input type="checkbox" data-opt="punct"> 句読点・記号も打つ</label>
+        <label><input type="checkbox" data-opt="caseSensitive"> 英字の大文字・小文字を区別する</label>
+        <label><input type="checkbox" data-opt="practice"> 練習モード（やられない）</label>
+        <label><input type="checkbox" data-opt="calm"> 演出ひかえめ（揺れ・点滅を減らす）</label>
+      </fieldset>
+      <fieldset class="vols"><legend>音量</legend>
+        <label>効果音 <input type="range" min="0" max="1" step="0.05" data-vol="se"></label>
+        <label>BGM <input type="range" min="0" max="1" step="0.05" data-vol="bgm"></label>
+      </fieldset>
+      <button type="button" class="dexbtn" data-dex><b>アイテム図鑑</b><small></small></button>
+      <div id="record"></div>
+    </aside>
+  </div>
+</main>
+
+<!-- レベルアップ -->
+<section id="level" class="screen over" aria-label="レベルアップ">
+  <h2>レベルアップ!</h2>
+  <p class="sub"></p>
+  <div class="cards"></div>
+  <div class="have"></div>
+  <p class="help"><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> で選ぶ</span><button type="button" id="reroll"></button></p>
+</section>
+
+<!-- 宝箱 -->
+<section id="chest" class="screen over" aria-label="宝箱">
+  <h2>宝箱!</h2>
+  <div class="reels"></div>
+  <div class="have"></div>
+  <p class="help"><button type="button" id="chest-ok"><kbd>Enter</kbd> 受け取る</button></p>
+</section>
+
+<section id="pause" class="screen over" aria-label="一時停止">
+  <h2>一時停止</h2>
+  <div class="menu">
+    <button type="button" id="resume"><kbd>Esc</kbd> 続ける</button>
+    <button type="button" data-dex>アイテム図鑑 <small></small></button>
+    <button type="button" id="restart">最初からやり直す</button>
+    <button type="button" id="quit">タイトルへ戻る</button>
+  </div>
+  <div id="build"></div>
+  <div class="vols">
+    <label>効果音 <input type="range" min="0" max="1" step="0.05" data-vol="se"></label>
+    <label>BGM <input type="range" min="0" max="1" step="0.05" data-vol="bgm"></label>
+  </div>
+</section>
+
+<section id="result" class="screen over" aria-label="結果">
+  <h2></h2>
+  <p class="rank"></p>
+  <dl></dl>
+  <div id="weak"></div>
+  <div id="newdex"></div>
+  <div class="menu">
+    <button type="button" id="again"><kbd>Enter</kbd> もう一度</button>
+    <button type="button" id="endless">このまま続ける（エンドレス）</button>
+    <button type="button" data-dex>アイテム図鑑 <small></small></button>
+    <button type="button" id="back"><kbd>Esc</kbd> テキストを変える</button>
+  </div>
+</section>
+
+<section id="dex" class="screen over" aria-label="アイテム図鑑">
+  <div class="dex-head"><h2>アイテム図鑑</h2><p class="sub"></p><button type="button" id="dex-close"><kbd>Esc</kbd> とじる</button></div>
+  <div class="dex-body"><div class="dex-cols"></div><div class="dex-detail"></div></div>
+</section>
+
+<!-- type="module" にすると file:// で動かないため、通常のスクリプトを順に読む -->
+<script src="js/romaji.js"></script>
+<script src="js/text.js"></script>
+<script src="js/passages.js"></script>
+<script src="js/data.js"></script>
+<script src="js/world.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/files.js"></script>
+<script src="js/source.js"></script>
+<script src="js/preview.js"></script>
+<script src="js/items.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
