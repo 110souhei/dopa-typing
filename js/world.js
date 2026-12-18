@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { WEAPONS, PASSIVES, LINES, RANK_AT, ENEMIES, WAVES, WAVE_LEN, MAX_LV } = Dopa;
+  const { WEAPONS, PASSIVES, SPECIALS, FUSE_MUL, LINES, RANK_AT, ENEMIES, WAVES, WAVE_LEN, MAX_LV } = Dopa;
 
   const TAU = Math.PI * 2;
   const SPAWN_R = 620;
@@ -12,6 +12,11 @@
   const TEMPO_TAU = 2.5;   // テンポが抜けていく速さ（秒）
   const FOCUS_KEYS = 50;   // 集中が最大になるノーミス打鍵数
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const strong = new WeakMap();
+  const boosted = s => { // 合成した武器の数値
+    if (!strong.has(s)) strong.set(s, { ...s, ...Object.fromEntries(['dmg', 'dps'].filter(k => s[k]).map(k => [k, s[k] * FUSE_MUL])) });
+    return strong.get(s);
+  };
 
   class World {
     constructor({ difficulty = 'auto', practice = false, rng = Math.random, emit = () => {} } = {}) {
@@ -34,6 +39,11 @@
       this.weapons = { shot: 1 };
       this.passives = {};
       this.evolved = {};
+      this.specials = {};   // 特別強化：{ ID: 持っている数 }。枠は使わない
+      this.lineBonus = {};  // 専門誌で足した系統ポイント
+      this.fused = {};      // 合成した相手：{ a: b, b: a }。2つで1枠
+      this.fuseRights = 0;
+      this.rerolls = Dopa.REROLLS;
       this.loopAtk = 0;
       this.counters = { bolt: 0, laser: 0, snipe: 0 };
       this.main = null; // いちばん伸ばしている系統
@@ -57,14 +67,16 @@
 
     // ---- 能力値 ----
     refresh() {
-      const p = k => (this.passives[k] ? PASSIVES[k].lv[this.passives[k] - 1] : 0), pct = k => p(k) / 100;
-      const pt = this.points = Object.fromEntries(Object.keys(LINES).map(k => [k, 0]));
+      const p = k => (this.passives[k] ? Math.round(PASSIVES[k].lv[this.passives[k] - 1] * (this.fused[k] ? FUSE_MUL : 1)) : 0), pct = k => p(k) / 100;
+      const sp = k => (this.specials[k] || 0) * SPECIALS[k].add;
+      const pt = this.points = Object.fromEntries(Object.keys(LINES).map(k => [k, this.lineBonus[k] || 0]));
       for (const id in this.weapons) if (WEAPONS[id].line) pt[WEAPONS[id].line] += this.weapons[id] + (this.evolved[id] ? 1 : 0);
       for (const id in this.passives) if (PASSIVES[id].line) pt[PASSIVES[id].line] += this.passives[id];
       for (const k in pt) if (pt[k] > (this.main ? pt[this.main] : 0)) this.main = k;
       const rk = this.ranks = Object.fromEntries(Object.keys(LINES).map(k => [k, RANK_AT.filter(n => pt[k] >= n).length]));
+      this.maxHp = 100 + p('hp') + sp('cover');
       this.s = {
-        atk: 1 + pct('atk') + this.loopAtk,
+        atk: 1 + pct('atk') + sp('color') / 100 + this.loopAtk,
         tempoAtk: pct('tempo'),
         focusAtk: pct('zone'),
         crit: 0.05 + pct('crit') + (rk.exact >= 2 ? 0.15 : 0),
@@ -73,16 +85,19 @@
         armor: rk.defend >= 2 ? 0.7 : 1,
         area: 1 + pct('area'),
         haste: (1 + pct('haste')) * (rk.speed >= 3 ? 0.75 : 1),
-        xp: 1 + pct('xp'),
+        xp: 1 + pct('xp') + sp('study') / 100,
         gauge: 1 + pct('dopa'),
-        feverLen: 8 + (this.passives.dopa || 0),
+        feverLen: 8 + (this.passives.dopa || 0) + sp('night'),
         regen: p('regen'),
         guard: p('guard'),
+        boss: 1 + sp('redpen') / 100,
+        choices: 3 + sp('wide'),
+        lucky: Dopa.LUCKY + sp('bold') / 100,
       };
     }
     weapon(id) {
-      const w = WEAPONS[id], evo = this.evolved[id];
-      return evo ? (w.evos ? w.evos[evo].stat : w.evo) : w.lv[(this.weapons[id] || 0) - 1];
+      const w = WEAPONS[id], evo = this.evolved[id], s = evo ? (w.evos ? w.evos[evo].stat : w.evo) : w.lv[(this.weapons[id] || 0) - 1];
+      return s && this.fused[id] ? boosted(s) : s;
     }
     every(id) { return Math.max(3, Math.round(this.weapon(id).every * this.s.haste)); }
     get focus() { return Math.min(1, this.clean / FOCUS_KEYS); }
@@ -95,14 +110,14 @@
     lineMul(line) {
       if (!line) return 1;
       const rank = 1 + 0.25 * this.ranks[line];
-      return rank * (line === 'speed' ? 0.7 + 0.6 * this.tempo : line === 'exact' ? 0.7 + 0.6 * this.focus : 1);
+      return rank * (line === 'speed' ? 0.7 + 0.6 * this.tempo : line === 'exact' ? 0.8 + 0.5 * this.focus : 1);
     }
     get comboMult() { return 1 + Math.min(this.combo, 300) / 150; }
     get base() { return (this.s.atk + this.s.tempoAtk * this.tempo + this.s.focusAtk * this.focus) * (this.fever > 0 ? 2 : 1) * (this.awake ? 1.5 : 1); }
     get power() { return this.base * this.comboMult; }
     // 打鍵に直結しない武器はコンボの影響を半分だけ受ける
     get autoPower() { return this.base * (1 + (this.comboMult - 1) * 0.5); }
-    get xpNeed() { return Math.round(3 + this.level * 4 + Math.pow(this.level, 1.85)); }
+    get xpNeed() { return Math.round(3 + this.level * 3 + 0.75 * Math.pow(this.level, 1.85)); }
     get kpm() {
       const span = Math.min(15, this.t);
       const n = this.keyTimes.filter(t => t > this.t - 15).length;
@@ -137,7 +152,7 @@
       if (this.guard > 0) { this.guard--; this.emit('guard'); return false; }
       const before = this.combo;
       this.combo = this.combo >> 1;
-      this.clean = 0; this.counters.snipe = 0;
+      this.clean = Math.min(this.clean, FOCUS_KEYS) >> 1; this.counters.snipe = 0;
       if (this.gauge < GAUGE_MAX) this.gauge = Math.max(0, this.gauge - 2);
       this.emit('miss', before);
       return true;
@@ -150,7 +165,7 @@
       if (this.weapons.missile) this.fireMissiles(perfect);
       const b = this.boss;
       if (b && b.shield > 0) {
-        b.shield = Math.max(0, b.shield - (perfect ? 2 : 1));
+        b.shield = Math.max(0, b.shield - (perfect ? 2 : 1) - (this.specials.redpen || 0));
         if (b.shield === 0) { b.stun = 4.5; this.emit('bossBreak', b); } else this.emit('shieldHit', b);
       }
       this.emit('phrase', perfect);
@@ -166,7 +181,7 @@
       this.stats.score += Math.round(2000 * k);
       this.heal(Math.round(this.maxHp * 0.2 * k));
       for (const e of [...this.enemies]) if (!e.dead) this.damage(e, 90 * k * this.power, 'loop');
-      if (this.sinceChest >= 350) { this.sinceChest = 0; this.pendingChests++; }
+      if (this.sinceChest >= Math.max(350, this.refKpm * 2)) { this.sinceChest = 0; this.pendingChests++; }
       this.emit('loop', k);
       return k;
     }
@@ -307,7 +322,7 @@
     }
     damage(e, amount, src, crit = false) {
       if (e.dead) return;
-      if (e.boss) amount *= e.shield > 0 ? 0.15 : e.stun > 0 ? 1.5 : 1;
+      if (e.boss) amount *= this.s.boss * (e.shield > 0 ? 0.15 : e.stun > 0 ? 1.5 : 1);
       this.stats.dmg[src] = (this.stats.dmg[src] || 0) + Math.min(amount, e.hp);
       e.hp -= amount;
       e.flash = 0.09;
@@ -392,7 +407,16 @@
         this.emit('counter', r);
         for (const e of [...this.enemies]) if (!e.dead && Math.hypot(e.x, e.y) - e.r < r) { this.push(e, 95); this.damage(e, dmg, 'counter'); }
       }
-      if (this.hp <= 0) { this.hp = 0; this.state = 'dead'; this.emit('dead'); }
+      if (this.hp > 0) return;
+      if (this.specials.revive) return this.revive();
+      this.hp = 0; this.state = 'dead'; this.emit('dead');
+    }
+    revive() {
+      this.specials.revive--;
+      this.hp = Math.round(this.maxHp / 2);
+      this.inv = 2.5;
+      this.emit('revive', this.specials.revive);
+      for (const e of [...this.enemies]) if (!e.dead) { this.push(e, 170); this.damage(e, 90 * this.power, 'revive'); }
     }
 
     // ---- 敵 ----
@@ -714,9 +738,11 @@
       return id === 'shot' ? !!this.main && this.ranks[this.main] >= 2 : (this.passives[WEAPONS[id].pair] || 0) > 0;
     }
     evolutions() { return Object.keys(this.weapons).filter(id => this.canEvolve(id)).map(id => ({ type: 'evolve', id, lv: MAX_LV + 1, line: WEAPONS[id].line || this.main, w: 1 })); }
+    // 合成した2つは1枠と数える
+    slotsUsed(owned) { const ids = Object.keys(owned); return ids.length - ids.filter(id => this.fused[id]).length / 2; }
     pool() {
       const out = [];
-      const wFull = Object.keys(this.weapons).length >= Dopa.WEAPON_SLOTS, pFull = Object.keys(this.passives).length >= Dopa.PASSIVE_SLOTS;
+      const wFull = this.slotsUsed(this.weapons) >= Dopa.WEAPON_SLOTS, pFull = this.slotsUsed(this.passives) >= Dopa.PASSIVE_SLOTS;
       const bias = line => (line && line === this.main ? 1.2 : 1); // 伸ばしている系統は出やすい
       for (const id in WEAPONS) {
         const lv = this.weapons[id] || 0, line = WEAPONS[id].line;
@@ -740,16 +766,15 @@
     }
     // ときどき、一度に2段階上がる
     lucky(c) {
-      if ((c.type === 'weapon' || c.type === 'passive') && c.lv > 1 && c.lv < MAX_LV && this.rng() < Dopa.LUCKY) { c.lv++; c.step = 2; }
+      if ((c.type === 'weapon' || c.type === 'passive') && c.lv > 1 && c.lv < MAX_LV && this.rng() < this.s.lucky) { c.lv++; c.step = 2; }
       return c;
     }
-    choices(n = 3) {
+    choices(n = this.s.choices) {
       const pool = this.pool();
       // 最初の1回は各系統の武器を1つずつ見せて、方針を決めてもらう
-      if (!this.main) return Object.keys(LINES).slice(0, n).map(k => this.pick(pool.filter(c => c.type === 'weapon' && c.line === k), 1)[0]);
-      const out = this.evolutions().slice(0, n);
+      const out = this.main ? this.evolutions().slice(0, n) : Object.keys(LINES).map(k => this.pick(pool.filter(c => c.type === 'weapon' && c.line === k), 1)[0]);
       // 伸ばしている系統は、残っているかぎり必ず1枚は混ぜる
-      if (out.length < n) out.push(...this.pick(pool.filter(c => c.line === this.main), 1));
+      if (this.main && out.length < n) out.push(...this.pick(pool.filter(c => c.line === this.main), 1));
       const taken = new Set(out.map(c => c.id));
       out.push(...this.pick(pool.filter(c => !taken.has(c.id)), n - out.length));
       for (let i = out.length - 1; i > 0; i--) { const j = (this.rng() * (i + 1)) | 0; [out[i], out[j]] = [out[j], out[i]]; }
@@ -760,14 +785,22 @@
       return out;
     }
     apply(c) {
-      const before = this.ranks, n = c.step || 1;
+      const before = this.ranks, n = c.step || 1, sp = this.specials;
       switch (c.type) {
         case 'weapon': this.weapons[c.id] = Math.min(MAX_LV, (this.weapons[c.id] || 0) + n); break;
         case 'evolve': this.evolved[c.id] = c.line; this.emit('evolve', c.id); break;
         case 'passive':
           this.passives[c.id] = Math.min(MAX_LV, (this.passives[c.id] || 0) + n);
-          if (c.id === 'hp') { this.maxHp = 100 + PASSIVES.hp.lv[this.passives.hp - 1]; this.heal(30); }
+          if (c.id === 'hp') { this.refresh(); this.heal(30); }
           if (c.id === 'guard') this.guard += n;
+          break;
+        case 'special':
+          sp[c.id] = (sp[c.id] || 0) + 1;
+          if (c.id === 'fuse') this.fuseRights++;
+          if (c.id === 'redraw') this.rerolls += SPECIALS.redraw.add;
+          if (c.id === 'major') { const k = c.line || this.main; this.lineBonus[k] = (this.lineBonus[k] || 0) + SPECIALS.major.add; }
+          if (c.id === 'cover') { this.refresh(); this.heal(this.maxHp); }
+          if (c.id === 'night') this.gauge = GAUGE_MAX;
           break;
         case 'heal': this.heal(40); break;
         case 'gauge': this.gauge = GAUGE_MAX; break;
@@ -777,17 +810,32 @@
       this.emit('gain', c);
       for (const k in LINES) if (this.ranks[k] > before[k]) this.emit('rank', k, this.ranks[k]);
     }
-    // 宝箱：1 / 3 / 5 個当たり。中身はその場で適用して返す
+    // 宝箱：特別強化を3つ見せて、1つ（大当たりなら2つ）選んでもらう。選んだものは apply() に渡す
     openChest() {
       this.pendingChests = Math.max(0, this.pendingChests - 1);
-      const r = this.rng(), n = r < 0.14 ? 5 : r < 0.48 ? 3 : 1, got = [];
-      for (let i = 0; i < n; i++) {
-        const c = this.evolutions()[0] || this.pick(this.pool(), 1).map(x => this.lucky(x))[0] ||
-          (this.hp < this.maxHp * 0.7 ? { type: 'heal', id: 'heal' } : { type: 'score', id: 'score' });
-        this.apply(c);
-        got.push(c);
-      }
-      return got;
+      const offer = this.pick(this.specialPool(), 3);
+      for (const id of ['heal', 'gauge', 'score']) if (offer.length < 3) offer.push({ type: id, id });
+      return { offer, picks: this.rng() < Dopa.JACKPOT ? 2 : 1 };
+    }
+    specialPool() {
+      // いま合成できる組の数。使い道のない許可証は出さない
+      const pairs = [this.weapons, this.passives].reduce((a, o) => a + (this.fusable(o).length >> 1), 0);
+      return Object.keys(SPECIALS).filter(id => {
+        if (id === 'fuse' && pairs <= this.fuseRights) return false;
+        return (id !== 'major' || this.main) && (this.specials[id] || 0) < SPECIALS[id].max;
+      }).map(id => ({ type: 'special', id, lv: (this.specials[id] || 0) + 1, line: id === 'major' ? this.main : null, w: SPECIALS[id].w, ...(id === 'major' ? { step: SPECIALS.major.add } : {}) }));
+    }
+    // ---- 合成：攻撃どうし、ステータスどうしの2つを1枠にまとめる ----
+    fusable(owned) { return Object.keys(owned).filter(id => !this.fused[id]); }
+    get canFuse() { return this.fuseRights > 0 && [this.weapons, this.passives].some(o => this.fusable(o).length >= 2); }
+    fuse(a, b) {
+      const owned = [this.weapons, this.passives].find(o => o[a] && o[b]);
+      if (!this.fuseRights || a === b || !owned || this.fused[a] || this.fused[b]) return false;
+      this.fuseRights--;
+      this.fused[a] = b; this.fused[b] = a;
+      this.refresh();
+      this.emit('fuse', a, b);
+      return true;
     }
     continueEndless() {
       this.endless = true;

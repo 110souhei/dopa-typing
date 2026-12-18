@@ -8,7 +8,7 @@
   Dopa.LINES = {
     speed: { name: '速さ', color: '#ff9a2e', motto: '速く打つほど強い', how: '打つ速さで「テンポ」が上がり、速さの武器の威力が変わる', meter: 'テンポ',
       ranks: ['速さの武器の威力 +25%', '威力 +50%・打鍵弾 +1発', '威力 +75%・雷とレーザーの必要打鍵数 −25%', '威力 +100%・テンポ7割以上で攻撃力1.5倍'] },
-    exact: { name: '正確さ', color: '#ff5fa2', motto: 'ミスしないほど強い', how: 'ミスなしで続けると「集中」が上がり、正確さの武器の威力が変わる', meter: '集中',
+    exact: { name: '正確さ', color: '#ff5fa2', motto: 'ミスしないほど強い', how: 'ミスなしで続けると「集中」が上がり、正確さの武器の威力が変わる。ミスすると集中は半分になる', meter: '集中',
       ranks: ['正確さの武器の威力 +25%', '威力 +50%・クリティカル率 +15%', '威力 +75%・クリティカルが2.5倍から4倍に', '威力 +100%・集中が最大なら攻撃力1.5倍'] },
     defend: { name: '守り', color: '#5aa9ff', motto: '手が止まっても強い', how: '打っていない間も、守りの武器が働き続ける', meter: '',
       ranks: ['守りの武器の威力 +25%', '威力 +50%・受けるダメージ −30%', '威力 +75%・やられると衝撃波で押し返す', '威力 +100%・HP半分以上で攻撃力1.5倍'] },
@@ -121,6 +121,26 @@
     atk: { name: '筆圧', icon: '圧', line: null, desc: 'すべての攻撃が強くなる', label: '攻撃力', lv: [10, 20, 30, 40, 50], grow: 'steady', unit: '%' },
     xp: { name: '速読', icon: '読', line: null, desc: 'レベルが上がりやすくなる', label: '経験値', lv: [22, 35, 44, 50, 54], grow: 'early', unit: '%' },
   };
+
+  // 特別強化：宝箱だけで手に入る。攻撃・ステータスの枠は使わない。効果そのものは world.js の refresh() と apply() にある
+  // max は重ねられる回数、w は出やすさ、label / from / add / unit は「引き直し 3 → 7回」の表示用
+  Dopa.SPECIALS = {
+    fuse: { name: '合成の許可証', icon: '合', max: 3, w: 1.5, desc: '2つのアイテムを1枠にまとめる。枠が1つ空き、まとめた2つの効果は1.5倍', label: '合成できる回数', from: 0, add: 1, unit: '回' },
+    study: { name: 'ベストセラー', icon: '売', max: 3, w: 1.2, desc: 'もらえる経験値が増える', label: '経験値', from: 0, add: 35, unit: '%' },
+    wide: { name: '編集会議', icon: '議', max: 2, w: 1.2, desc: 'レベルアップの選択肢が1枚増える', label: '選択肢', from: 3, add: 1, unit: '枚' },
+    redraw: { name: '書き直し用紙', icon: '直', max: 3, w: 1.1, desc: 'レベルアップの引き直しが4回増える', label: '引き直し', from: 0, add: 4, unit: '回' },
+    revive: { name: '再版決定', icon: '再', max: 2, w: 1.2, desc: 'やられても1度だけ、HP半分で復活して敵を吹き飛ばす', label: '復活', from: 0, add: 1, unit: '回' },
+    color: { name: '巻頭カラー', icon: '巻', max: 10, w: 0.9, desc: 'すべての攻撃が強くなる', label: '攻撃力', from: 0, add: 25, unit: '%' },
+    bold: { name: '倍角文字', icon: '倍', max: 2, w: 0.9, desc: '強化が一度に2段階上がりやすくなる', label: '2段階アップの確率', from: 13, add: 25, unit: '%' },
+    major: { name: '専門誌', icon: '専', max: 3, w: 1, desc: 'いちばん伸ばしている系統に、まとめて4ポイント', label: '系統ポイント', from: 0, add: 4, unit: '' },
+    cover: { name: '特装版', icon: '装', max: 3, w: 0.9, desc: '最大HPが増え、HPが全回復する', label: '最大HP', from: 0, add: 50, unit: '' },
+    night: { name: '徹夜のノリ', icon: '夜', max: 2, w: 0.8, desc: 'ドパ解放が4秒長くなる。取ったときにゲージも満タン', label: 'ドパ解放', from: 0, add: 4, unit: '秒' },
+    redpen: { name: '鬼の赤字', icon: '鬼', max: 2, w: 0.8, desc: 'ボスへのダメージが増え、盾を1枚多く割る', label: 'ボスへのダメージ', from: 0, add: 50, unit: '%' },
+  };
+  Dopa.FUSE_MUL = 1.5;    // 合成した2つの効果
+  Dopa.JACKPOT = 0.15;    // 宝箱が大当たり（2つ選べる）になる確率
+  Dopa.REROLLS = 3;       // はじめから使える引き直し
+
   Dopa.MAX_LV = 5;
   Dopa.WEAPON_SLOTS = 5;
   Dopa.PASSIVE_SLOTS = 5;

@@ -24,6 +24,7 @@
     <div id="guards"></div>
     <div id="slots"></div>
     <div id="hud-lines"></div>
+    <div id="hud-sp"></div>
   </div>
   <div id="hud-c">
     <div id="clock"></div>
@@ -108,15 +109,25 @@
   <p class="sub"></p>
   <div class="cards"></div>
   <div class="have"></div>
-  <p class="help"><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> で選ぶ</span><button type="button" id="reroll"></button></p>
+  <p class="help"><span class="nums"></span><button type="button" id="reroll"></button><button type="button" id="fuse-open"><kbd>G</kbd> 合成する<b></b></button></p>
 </section>
 
 <!-- 宝箱 -->
 <section id="chest" class="screen over" aria-label="宝箱">
   <h2>宝箱!</h2>
-  <div class="reels"></div>
+  <p class="sub"></p>
+  <div class="cards"></div>
   <div class="have"></div>
-  <p class="help"><button type="button" id="chest-ok"><kbd>Enter</kbd> 受け取る</button></p>
+  <p class="help"><span class="nums"></span></p>
+</section>
+
+<!-- 合成 -->
+<section id="fuse" class="screen over" aria-label="合成">
+  <h2>合成</h2>
+  <p class="sub">1枠にまとめる2つを選ぶ。攻撃どうし、ステータスどうしで合成できます</p>
+  <div class="mats"></div>
+  <div class="made" role="status"></div>
+  <p class="help"><button type="button" id="fuse-ok"><kbd>Enter</kbd> 合成する</button><button type="button" id="fuse-later"><kbd>Esc</kbd> あとで使う</button></p>
 </section>
 
 <section id="pause" class="screen over" aria-label="一時停止">

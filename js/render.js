@@ -203,6 +203,7 @@
         case 'gold': this.burst(a.x, a.y, '#ffd84a', 60, 1.8); this.ring(a.x, a.y, 170, '#ffd84a', 0.5, 9); this.quake(7); break;
         case 'bossBreak': this.ring(a.x, a.y, 240, '#fff', 0.5, 14); this.burst(a.x, a.y, '#fff', 50, 2); this.quake(14); this.text(a.x, a.y - 90, 'BREAK!', '#f4ff3a', 46, 1.3); break;
         case 'shieldHit': this.ring(a.x, a.y, a.r * 1.8, '#9fe8ff', 0.25, 5, a.r); break;
+        case 'revive': this.flash = this.calm ? 0.2 : 0.7; this.quake(16); this.ring(0, 0, 640, '#fff', 0.8, 24); this.ring(0, 0, 480, '#ffd84a', 1, 14); this.burst(0, 0, '#ffd84a', 70, 2.4); break;
         case 'evolve': this.flash = this.calm ? 0.15 : 0.5; this.ring(0, 0, 500, '#ffd84a', 0.8, 18); this.burst(0, 0, '#ffd84a', 70, 2.2); break;
         case 'comboMark': this.ring(0, 0, 150, tierColor(a, this.time), 0.4, 8, 30); break;
         case 'boss': this.quake(12); break;

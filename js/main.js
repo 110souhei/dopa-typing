@@ -1,16 +1,16 @@
 // 画面の切り替え・打鍵・HUD。World（ルール）と Renderer（絵）と Audio（音）をつなぐ。
 (() => {
   'use strict';
-  const { Romaji, World, Renderer, Audio, Source, Items, Preview, WEAPONS, PASSIVES, LINES, RANK_AT, RANK_NAME, DIFFICULTY, WAVES, RANKS, WEAPON_SLOTS, PASSIVE_SLOTS, tierColor, tierIndex } = Dopa;
+  const { Romaji, World, Renderer, Audio, Source, Items, Preview, SPECIALS, FUSE_MUL, LINES, RANK_AT, RANK_NAME, DIFFICULTY, WAVES, RANKS, WEAPON_SLOTS, PASSIVE_SLOTS, tierColor, tierIndex } = Dopa;
   const { $, $$, el, fmt, mmss, store, save, toast, pulse } = Dopa.UI;
 
   const R = new Renderer($('#cv'));
   let screen = 'title', world = null, stream = null, matcher = null;
   let cursor = 0, phraseMiss = false, phraseKeys = 0, started = false;
-  let timeScale = 1, rampT = 0, slowT = 0, missMap = {}, rerolls = 0, swallowN = false;
+  let timeScale = 1, rampT = 0, slowT = 0, missMap = {}, swallowN = false;
   let notice = null, gained = [], fresh = []; // 画面に戻ったら知らせること
 
-  function show(name) { if (!/^(level|dex)$/.test(name)) Preview.clear(); screen = name; document.body.dataset.screen = name; }
+  function show(name) { if (!/^(level|chest|dex)$/.test(name)) Preview.clear(); screen = name; document.body.dataset.screen = name; }
   function banner(main, sub = '', cls = '') {
     const b = $('#banner');
     b.className = '';
@@ -63,7 +63,7 @@
     if (st) stream = st; else if (!stream.looping) stream = new Source.Stream(null, stream.opts); // もう一度：ランダムなら別の文章で
     world = new World({ difficulty: store.difficulty, practice: store.opts.practice, emit: onEvent });
     R.reset(); R.resize();
-    cursor = 0; started = false; missMap = {}; rerolls = 3; timeScale = 1; rampT = 0; slowT = 0; acc = 0;
+    cursor = 0; started = false; missMap = {}; timeScale = 1; rampT = 0; slowT = 0; acc = 0;
     notice = null; gained = []; fresh = [];
     onEvent('gain', { type: 'weapon', id: 'shot', lv: 1, line: null }); gained = [];
     $('#strip').replaceChildren(); stripNodes.clear();
@@ -231,15 +231,21 @@
     }
     if (e.repeat) return;
     const onButton = e.target.closest?.('button') && (e.key === 'Enter' || e.key === ' ');
-    if (screen === 'level') {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); focusCard(e.key === 'ArrowRight' ? 1 : -1); return; }
+    const key = e.key === 'Process' ? e.code.replace(/^(Digit|Numpad|Key)/, '') : e.key, digit = /^\d$/.test(key) ? (+key + 9) % 10 : -1; // 1〜9, 0 → 0〜9
+    if (screen === 'level' || (screen === 'chest' && !spinning())) {
+      if (key === 'ArrowRight' || key === 'ArrowLeft') { e.preventDefault(); focusCard(key === 'ArrowRight' ? 1 : -1); return; }
       if (isLocked()) { e.preventDefault(); return; }
-      const n = '123'.indexOf(e.key === 'Process' ? e.code.replace(/^(Digit|Numpad)/, '') : e.key);
-      if (n >= 0 && n < offer.length) { e.preventDefault(); choose(n); } else if (e.key === 'r' || e.key === 'R') reroll();
+      if (digit >= 0) { e.preventDefault(); $$(`#${screen} .card`)[digit]?.click(); } else if (screen === 'level' && /^r$/i.test(key)) reroll(); else if (screen === 'level' && /^g$/i.test(key)) fuseFromLevel();
       return;
     }
     if (isLocked()) { e.preventDefault(); return; }
-    if (screen === 'chest') { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chestNext(); } return; }
+    if (screen === 'chest') { if (key === 'Enter' || key === ' ' || digit >= 0) { e.preventDefault(); stopAll(); } return; }
+    if (screen === 'fuse') {
+      if (key === 'Escape') { e.preventDefault(); closeFuse(); }
+      if (digit >= 0) { e.preventDefault(); $$('#fuse .mat')[digit]?.click(); }
+      if (key === 'Enter' && mats.length === 2 && document.activeElement?.id !== 'fuse-later') { e.preventDefault(); doFuse(); }
+      return;
+    }
     if (screen === 'pause') { if (e.key === 'Escape') resume(); return; }
     if (screen === 'result') { if (e.key === 'Enter' && !onButton) { e.preventDefault(); startGame(); } if (e.key === 'Escape') toTitle(); }
   });
@@ -250,7 +256,7 @@
     document.activeElement?.blur();
     show('play'); rampT = ramp; timeScale = 0.12; Audio.unduck();
     drawSlots();
-    for (const c of gained) document.querySelector(`#slots [data-id="${c.id}"]`)?.classList.add('got');
+    for (const c of gained) document.querySelector(`#hud-l [data-id="${c.id}"]`)?.closest('.cap').classList.add('got');
     if (gained.length === 1) { const d = Items.describe(gained[0]); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
     gained = [];
     if (notice) { banner(...notice); notice = null; }
@@ -278,91 +284,143 @@
     if (world.pendingLevels > 0) { openLevel(); return true; }
     return false;
   }
+  // 選び終わったら、残りがあれば続けて開き、なければゲームに戻る
+  function nextPending() { show('play'); if (!openPending()) backToPlay(); }
   let offer = [], focused = 0;
+  // レベルアップと宝箱で共通：選択肢をカードにして並べる。枚数が増えたら幅を詰める
+  function dealCards(sel, list, pick) {
+    const n = list.length, box = $(`${sel} .cards`), wd = Math.max(200, Math.min(innerWidth <= 900 ? 250 : 290, Math.floor((innerWidth - 64 - 14 * (n - 1)) / n)));
+    Preview.clear();
+    box.classList.toggle('many', n > 3); box.classList.toggle('oneline', n * wd + 14 * (n - 1) <= innerWidth - 48); box.style.setProperty('--cw', `${wd}px`);
+    box.replaceChildren(...list.map((c, i) => {
+      const b = Items.card(c, i, world, wd);
+      b.onclick = () => { if (!isLocked()) pick(i); };
+      b.onfocus = b.onmouseenter = () => drawHave(sel, c);
+      b.onblur = b.onmouseleave = () => drawHave(sel, null);
+      return b;
+    }));
+    $(`${sel} .nums`).replaceChildren(...list.map((c, i) => el('kbd', '', String(i + 1))), ' で選ぶ');
+    drawHave(sel, null);
+    focused = 0;
+  }
+  const freeze = sel => $$(`${sel} .card`).forEach(n => { n.onfocus = n.onblur = n.onmouseenter = n.onmouseleave = null; });
+  function drawHave(sel, preview) { $(`${sel} .have`).replaceChildren(Items.holdings(world, { preview })); }
+  function focusCard(d) { const cs = $$(`#${screen} .card`); if (document.activeElement?.classList.contains('card')) focused = (focused + d + cs.length) % cs.length; cs[focused].focus(); }
+
   function openLevel() {
     world.pendingLevels--;
-    offer = world.choices(3);
+    offer = world.choices();
     drawCards();
     show('level'); lockInput(450); Audio.duck(9999); Audio.sfx.ui();
   }
   function drawCards() {
-    Preview.clear();
     $('#level .sub').textContent = `レベル ${world.level - world.pendingLevels}` + (world.pendingLevels ? ` ・ あと${world.pendingLevels}回選べます` : '');
-    $('#level .cards').replaceChildren(...offer.map((c, i) => {
-      const b = Items.card(c, i, world);
-      b.onclick = () => { if (!isLocked()) choose(i); };
-      b.onfocus = b.onmouseenter = () => drawHave('#level', c);
-      b.onblur = b.onmouseleave = () => drawHave('#level', null);
-      return b;
-    }));
-    drawHave('#level', null);
-    focused = 0;
-    $('#reroll').replaceChildren(el('kbd', '', 'R'), document.createTextNode(` 引き直す（残り${rerolls}）`));
-    $('#reroll').disabled = !rerolls;
+    dealCards('#level', offer, choose);
+    $('#reroll').replaceChildren(el('kbd', '', 'R'), ` 引き直す（残り${world.rerolls}）`);
+    $('#reroll').disabled = !world.rerolls;
+    $('#fuse-open').hidden = !world.canFuse;
+    $('#fuse-open b').textContent = `（残り${world.fuseRights}）`;
   }
-  function drawHave(sel, preview) { $(`${sel} .have`).replaceChildren(Items.holdings(world, { preview })); }
-  function focusCard(d) { const cs = $$('#level .card'); if (document.activeElement?.classList.contains('card')) focused = (focused + d + cs.length) % cs.length; cs[focused].focus(); }
-  function reroll() { if (!rerolls || isLocked()) return; rerolls--; offer = world.choices(3); drawCards(); Audio.sfx.ui(); lockInput(200); }
+  function reroll() { if (!world.rerolls || isLocked()) return; world.rerolls--; offer = world.choices(); drawCards(); Audio.sfx.ui(); lockInput(200); }
   $('#reroll').onclick = reroll;
   function choose(i) {
-    const c = offer[i];
     lockInput(300);
     $$('#level .card').forEach((n, k) => n.classList.add(k === i ? 'picked' : 'gone'));
+    freeze('#level');
     Audio.sfx.select();
-    world.apply(c);
+    world.apply(offer[i]);
     drawHave('#level', null);
-    $$('#level .card').forEach(n => { n.onfocus = n.onblur = n.onmouseenter = n.onmouseleave = null; });
-    setTimeout(() => { if (screen === 'level') { show('play'); if (!openPending()) backToPlay(); } }, 380);
+    setTimeout(() => { if (screen === 'level') nextPending(); }, 380);
   }
 
+  // ---- 宝箱：3枚が順に開き、1つ（大当たりなら2つ）選ぶ ----
   let chest = null;
+  const spinning = () => !!chest && chest.n < chest.offer.length;
   function openChest() {
-    const got = world.openChest(), reels = $('#chest .reels');
-    const faces = [...Object.values(WEAPONS), ...Object.values(PASSIVES)].map(x => x.icon);
-    $('#chest h2').textContent = '宝箱!';
+    chest = { ...world.openChest(), n: 0, timer: 0, fuse: false };
+    const faces = Object.values(SPECIALS).map(x => x.icon);
     $('#chest').className = 'screen over';
-    reels.replaceChildren(...got.map(c => {
-      return el('div', 'reel spin' + (c.type === 'evolve' ? ' evolve' : ''), el('span', 'kind', ''), Items.cap('atk', '#6d6680', '？'), el('b', 'name', ''), el('span', 'desc', ''));
-    }));
-    chest = { got, n: 0, timer: 0 };
-    $('#chest .have').replaceChildren();
+    $('#chest h2').textContent = '宝箱!'; $('#chest .sub').textContent = '何が出るかな';
+    dealCards('#chest', chest.offer, takeSpecial);
+    $$('#chest .card').forEach(b => { b.classList.add('spin'); b.append(el('span', 'mask', Items.cap('sp', '#6d6680', '？'))); });
     show('chest'); lockInput(350); Audio.duck(9999);
     let tick = 0;
     const spin = () => {
       tick++;
-      $$('.reel.spin .cap').forEach((c, i) => { c.textContent = faces[(tick * 7 + i * 5) % faces.length]; });
+      $$('#chest .mask .cap').forEach((c, i) => { c.textContent = faces[(tick * 7 + i * 5) % faces.length]; });
       Audio.sfx.reel(tick);
-      if (tick >= 10 && (tick - 10) % 5 === 0) stopReel();
-      if (chest && chest.n < got.length) chest.timer = setTimeout(spin, 62);
+      if (tick >= 9 && (tick - 9) % 5 === 0) stopOne();
+      if (spinning()) chest.timer = setTimeout(spin, 62);
     };
     spin();
   }
-  function stopReel() {
-    const c = chest.got[chest.n], d = Items.describe(c), n = $$('#chest .reel')[chest.n], old = n.querySelector('.cap');
-    chest.n++;
-    n.classList.remove('spin'); n.classList.add('hit', d.kind); n.style.setProperty('--c', d.color);
-    old.className = `cap ${d.kind}`; old.textContent = d.icon; old.style.setProperty('--c', d.color);
-    n.querySelector('.kind').replaceChildren(...(d.kind === 'aid' ? ['補給'] : [el('span', `kindtag ${d.kind}`, d.kind === 'atk' ? '攻撃アイテム' : 'ステータスアイテム'), Items.lineTag(d.line)]));
-    n.querySelector('.name').textContent = d.evolve ? `進化！ ${d.name}` : d.name + (d.lv ? ` Lv${d.lv}` : '');
-    n.querySelector('.desc').replaceChildren(...(d.rows.length ? d.rows.map(([k, a, z]) => el('span', '', `${k} ${a ? a + ' → ' : ''}${z}`)) : [d.desc]));
-    if (chest.n >= chest.got.length) {
-      const size = chest.got.length;
-      Audio.sfx.jackpot(size);
-      $('#chest h2').textContent = size >= 5 ? '超大当たり!!' : size >= 3 ? '大当たり!' : '獲得!';
-      $('#chest').classList.add('open', 'n' + size);
-      drawHave('#chest', null);
-      for (const g of chest.got) document.querySelector(`#chest .have [data-id="${g.id}"]`)?.closest('.own > div').classList.add('hit');
-    } else Audio.sfx.select();
+  function stopOne() {
+    const b = $$('#chest .card')[chest.n++];
+    b.classList.remove('spin'); b.classList.add('hit');
+    b.querySelector('.mask').remove();
+    if (spinning()) { Audio.sfx.select(); return; }
+    const big = chest.picks > 1;
+    Audio.sfx.jackpot(big ? 5 : 1);
+    $('#chest').classList.add('open'); $('#chest').classList.toggle('big', big);
+    $('#chest h2').textContent = big ? '大当たり!' : '特別強化!';
+    $('#chest .sub').textContent = `${chest.picks}つ選べます。攻撃・ステータスの枠は使いません`;
   }
-  function chestNext() {
+  function stopAll() { clearTimeout(chest.timer); while (spinning()) stopOne(); lockInput(250); }
+  function takeSpecial(i) {
     if (!chest) return;
-    clearTimeout(chest.timer);
-    if (chest.n < chest.got.length) { while (chest.n < chest.got.length) stopReel(); lockInput(350); return; }
+    if (spinning()) { stopAll(); return; }
+    const cards = $$('#chest .card'), c = chest.offer[i];
+    if (cards[i].classList.contains('picked')) return;
+    cards[i].classList.add('picked');
+    Audio.sfx.select();
+    world.apply(c);
+    chest.fuse ||= c.id === 'fuse';
+    drawHave('#chest', null);
+    if (--chest.picks > 0) { lockInput(200); $('#chest .sub').textContent = 'もう1つ選べます'; return; }
+    lockInput(400);
+    freeze('#chest');
+    cards.forEach(n => { if (!n.classList.contains('picked')) n.classList.add('gone'); });
+    const toFuse = chest.fuse && world.canFuse;
     chest = null;
-    show('play');
-    if (!openPending()) backToPlay();
+    setTimeout(() => { if (screen === 'chest') { if (toFuse) openFuse('chest'); else nextPending(); } }, 420);
   }
-  $('#chest-ok').onclick = () => { if (!isLocked()) chestNext(); };
+
+  // ---- 合成：2つを選んで1枠にまとめる ----
+  let mats = [], fuseFrom = '';
+  function openFuse(from) { mats = []; fuseFrom = from; drawFuse(); show('fuse'); lockInput(250); Audio.duck(9999); }
+  function fuseFromLevel() { if (world.canFuse && !isLocked()) { Audio.sfx.ui(); openFuse('level'); } }
+  function closeFuse() { if (fuseFrom === 'level') { drawCards(); show('level'); } else nextPending(); }
+  function drawFuse() {
+    let n = 0;
+    $('#fuse .mats').replaceChildren(...[['atk', world.weapons], ['sts', world.passives]].map(([kind, owned]) => {
+      const ids = world.fusable(owned);
+      return el('div', ids.length < 2 ? 'few' : '', Items.kindTag(kind), el('div', '', ...ids.map(id => {
+        const b = el('button', 'mat' + (mats.includes(id) ? ' on' : ''), el('kbd', '', String(++n % 10)), Items.ownedCap(world, id), el('span', '', Items.ownedName(world, id), el('small', '', world.evolved[id] ? '進化' : `Lv${owned[id]}`)));
+        b.type = 'button'; b.disabled = ids.length < 2; b.onclick = () => { if (!isLocked()) pickMat(id); };
+        return b;
+      }), ids.length ? null : el('small', '', '合成できるものがありません')));
+    }));
+    const [a, b] = mats, two = mats.length === 2;
+    $('#fuse .made').className = 'made' + (two ? ' ready' : '');
+    $('#fuse .made').replaceChildren(...(two
+      ? [Items.ownedCap(world, a), el('b', '', '＋'), Items.ownedCap(world, b), el('b', '', '→'), Items.groupCap(world, mats), el('span', '', `${Items.ownedName(world, a)}＋${Items.ownedName(world, b)}`, el('small', '', `1枠にまとまって、どちらも効果${FUSE_MUL}倍。${Items.kindOf(a) === 'atk' ? '攻撃' : 'ステータス'}アイテムの枠が1つ空きます`))]
+      : [el('span', '', mats.length ? 'もう1つ選んでください' : '数字キーかクリックで、2つ選んでください')]));
+    $('#fuse-ok').disabled = !two;
+  }
+  function pickMat(id) {
+    if (mats.includes(id)) mats = mats.filter(x => x !== id);
+    else { if (mats.length && Items.kindOf(mats[0]) !== Items.kindOf(id)) mats = []; mats = [...mats.slice(0, 1), id]; }
+    Audio.sfx.ui(); drawFuse();
+  }
+  function doFuse() {
+    if (isLocked() || mats.length < 2 || !world.fuse(...mats)) return;
+    lockInput(900); Audio.sfx.evolve();
+    $('#fuse .made').classList.add('done'); $('#fuse-ok').disabled = true;
+    setTimeout(() => { if (screen === 'fuse') closeFuse(); }, 850);
+  }
+  $('#fuse-open').onclick = fuseFromLevel;
+  $('#fuse-ok').onclick = doFuse;
+  $('#fuse-later').onclick = () => { if (!isLocked()) closeFuse(); };
 
   // ================= ゲーム内の出来事 =================
   let praiseT = 0;
@@ -402,6 +460,8 @@
       case 'gold': S.gold(); break;
       case 'loop': S.loop(a); break;
       case 'evolve': S.evolve(); break;
+      case 'fuse': notice ??= ['合成！', [a, b].map(id => Items.ownedName(world, id)).join('＋'), 'loop']; break;
+      case 'revive': S.loop(1); slowT = 0.6; banner('再版決定！', a ? `復活した　あと${a}回` : '復活した　敵を押し返した', 'loop'); drawSlots(); break;
       case 'snipe': S.snipe(); break;
       case 'counter': S.nova(); break;
       case 'gain': { gained.push(a); const name = Items.record(a); if (name) { fresh.push(name); drawDexCount(); } break; }
@@ -414,9 +474,10 @@
   // ================= HUD =================
   function drawSlots() {
     const row = (kind, label, owned, slots) => {
-      const ids = Object.keys(owned);
-      return el('div', 'srow', el('span', '', label), ...ids.map(id => Items.ownedCap(world, id, el('i', '', world.evolved[id] && kind === 'atk' ? '極' : String(owned[id])))), ...Array.from({ length: slots - ids.length }, () => Items.cap(kind + ' none', '#59526a', '')));
+      const sets = Items.groups(world, owned), lv = id => (world.evolved[id] ? '極' : String(owned[id]));
+      return el('div', 'srow', el('span', '', label), ...sets.map(ids => Items.groupCap(world, ids, el('i', '', ids.map(lv).join('・')))), ...Array.from({ length: slots - sets.length }, () => Items.cap(kind + ' none', '#59526a', '')));
     };
+    $('#hud-sp').replaceChildren(...(Items.specials(world) || []));
     $('#slots').replaceChildren(row('atk', '攻撃', world.weapons, WEAPON_SLOTS), row('sts', 'ステータス', world.passives, PASSIVE_SLOTS));
     $('#hud-lines').replaceChildren(...Object.keys(LINES).filter(k => world.points[k]).sort((a, b) => world.points[b] - world.points[a]).map(k => {
       const pt = world.points[k], r = world.ranks[k], from = r ? RANK_AT[r - 1] : 0, to = RANK_AT[r];
