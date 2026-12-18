@@ -2,8 +2,12 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const { run } = require('./load.js');
 ['js/data.js', 'js/world.js'].forEach(run);
-const { World, SPECIALS, WEAPONS, PASSIVES, LINES, MAX_LV } = Dopa;
+const { World, SPECIALS, WEAPONS, PASSIVES, UNIONS, UNION_MUL, LINES, MAX_LV } = Dopa;
 const step = (w, sec) => { for (let i = 0; i < sec * 60; i++) w.step(1 / 60); };
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6 * Math.max(1, Math.abs(b)), `${msg || ''} ${a} ≠ ${b}`);
+// 敵が勝手に出てこない、静かな場所
+const quiet = (over = {}, opt = {}) => { const w = new World({ practice: true, difficulty: 'normal', rng: () => 0.5, ...opt }); Object.assign(w, { updateSpawns() {}, enemies: [] }, over); w.refresh(); return w; };
+const dummy = (w, x, y, over = {}) => w.spawn('tank', x, y, { hp: 1e7, max: 1e7, age: 1, spd: 0, ar: 0, mr: 0, ...over });
 
 test('打鍵で弾が出て敵が減り、打たないとやられる', () => {
   const a = new World({ difficulty: 'easy' });
@@ -88,7 +92,8 @@ test('武器Lv5＋対応する強化で進化が出る。すべて取り切っ�
     assert.equal(w.weapon('shot'), WEAPONS.shot.evos[k].stat);
   }
   const w = new World({ practice: true });
-  for (let i = 0; i < 90; i++) { const c = w.choices(); assert.equal(c.length, 3); assert.equal(new Set(c.map(x => x.id)).size, 3); w.apply(c[0]); }
+  w.apply(w.choices()[0]); // 最初の1回だけは系統の数だけ並ぶ
+  for (let i = 0; i < 110; i++) { const c = w.choices(); assert.equal(c.length, 3); assert.equal(new Set(c.map(x => x.id)).size, 3); w.apply(c[0]); }
 });
 
 const special = (w, id) => w.apply({ type: 'special', id, lv: (w.specials[id] || 0) + 1, line: id === 'major' ? w.main : null });
@@ -111,31 +116,96 @@ test('宝箱は特別強化だけを3つ出し、攻撃・ステータスの枠�
   assert.ok(seen.size >= 8, [...seen].join());
 });
 
-test('合成：2つが1枠になって枠が空き、どちらも1.5倍。それぞれ強化も進化もできる', () => {
-  const w = new World({ practice: true });
-  Object.assign(w.weapons, { bolt: 3, nova: 5, frost: 1, sentry: 1 }); Object.assign(w.passives, { crit: 1, area: 2 }); w.refresh();
-  assert.equal(w.slotsUsed(w.weapons), 5);
-  assert.ok(!w.pool().some(c => c.type === 'weapon' && c.lv === 1));
-  assert.equal(w.canFuse, false);
-  assert.equal(w.fuse('bolt', 'nova'), false, '許可証なし');
-  special(w, 'fuse');
-  assert.ok(w.canFuse);
-  for (const [a, b] of [['bolt', 'bolt'], ['bolt', 'crit'], ['bolt', 'mine']]) assert.equal(w.fuse(a, b), false, a + b);
-  const dmg = w.weapon('nova').dmg;
-  assert.ok(w.fuse('bolt', 'nova'));
-  assert.equal(w.slotsUsed(w.weapons), 4);
-  assert.equal(w.weapon('nova').dmg, dmg * 1.5);
-  assert.equal(WEAPONS.nova.lv[4].dmg, dmg, '元の数値表は変えない');
-  assert.ok(w.pool().some(c => c.type === 'weapon' && c.lv === 1));
-  assert.ok(w.pool().some(c => c.id === 'bolt' && c.lv === 4));
-  w.apply(w.evolutions().find(c => c.id === 'nova'));
-  assert.equal(w.weapon('nova').dmg, WEAPONS.nova.evo.dmg * 1.5);
-  special(w, 'fuse');
-  assert.equal(w.fuse('bolt', 'frost'), false, '合成ずみは使えない');
-  const crit = w.s.crit;
-  assert.ok(w.fuse('crit', 'area'));
-  assert.ok(w.s.crit > crit); assert.equal(w.fuseRights, 0);
-  for (let i = 0; i < 60; i++) { w.hitKey('a'); if (i % 8 === 0) w.phraseDone(true); step(w, 0.05); }
+test('ダメージ：威力は「基礎＋ステータス×反映率」で、カードの内訳と合う', () => {
+  const w = quiet({ weapons: { shot: 1, bolt: 3, mine: 2, clone: 1 }, passives: { mag: 2, atk: 1, hp: 1 } });
+  w.spd = 200; w.clean = 40;
+  const s = w.st, b = WEAPONS.bolt.lv[2], m = WEAPONS.mine.lv[1];
+  assert.equal(s.ap, 10 + 28); assert.equal(s.ad, 10 + 14 + 3); // 厚紙は、Lvごとに物攻+3のおまけつき
+  assert.deepEqual([s.any, s.spd, s.acc, s.hp, s.army], [38, 200, 40, 135, 1]);
+  near(w.raw('bolt'), b.dmg + b.ap * s.ap + b.spd * 200);
+  near(w.raw('mine'), m.dmg + m.ad * s.ad + m.hp * 135);
+  for (const id in w.weapons) near(Dopa.parts(w.weapon(id), s, w.boost(id)).reduce((n, x) => n + x[1], 0), w.raw(id), id);
+  for (const id in WEAPONS) for (const x of [...WEAPONS[id].lv, WEAPONS[id].evo, ...Object.values(WEAPONS[id].evos || {}).map(e => e.stat)]) // 反映率のない武器はない
+    if (x) assert.ok(x.dmg > 0 && (x.ad || x.ap || x.any), id);
+});
+
+test('ダメージ：物理は物防、魔法は魔防で減り、確定は減らない。朱肉は防御を無視して上乗せ', () => {
+  const lost = (w, src, over) => { const e = dummy(w, 300, 0, over); w.damage(e, 1000, src); return 1e7 - e.hp; };
+  const w = quiet({ weapons: { shot: 1, bolt: 1, orbit: 1, snipe: 1 } });
+  assert.deepEqual(['bolt', 'orbit', 'snipe', 'fever'].map(x => w.typeOf(x)), ['magic', 'phys', 'true', 'true']);
+  near(lost(w, 'orbit', { ar: 100 }), 500); near(lost(w, 'orbit', { mr: 100 }), 1000);
+  near(lost(w, 'bolt', { mr: 100 }), 500); near(lost(w, 'bolt', { ar: 100 }), 1000);
+  near(lost(w, 'snipe', { ar: 100, mr: 100 }), 1000);
+  w.passives.pure = 5; w.refresh();
+  near(lost(w, 'orbit', { ar: 100 }), 760);
+  // 打鍵弾は、物攻と魔攻の高いほうの種類になる
+  w.passives.mag = 1; w.refresh(); assert.equal(w.typeOf('shot'), 'magic');
+  w.passives.atk = 2; w.refresh(); assert.equal(w.typeOf('shot'), 'phys');
+});
+
+test('ダメージ：早打ち・集中線は打つ速さと正確さを攻撃力に変える。レベルでも少しずつ増える', () => {
+  const w = quiet({ passives: { tempo: 5, zone: 5 } });
+  w.spd = 200; w.clean = 80;
+  near(w.st.ad, 10 + 200 * 0.19 + 80 * 0.5); near(w.st.ap, w.st.ad);
+  w.specials.color = 2; w.refresh(); near(w.st.ad, (10 + 38 + 40) * 1.5);
+  const v = quiet(), before = v.st.ad; v.level = 11; v.refresh(); near(v.st.ad, before + 10 * Dopa.GROW_ATK);
+});
+
+test('合体：決まった2つがどちらもLv3以上になると出て、1枠にまとまって威力が上がる', () => {
+  for (const [k, u] of Object.entries(UNIONS)) {
+    assert.ok(u.of.every(id => WEAPONS[id]), k);
+    const w = quiet({ weapons: { shot: 1, [u.of[0]]: 3, [u.of[1]]: 2 } });
+    w.main = WEAPONS[u.of[0]].line || WEAPONS[u.of[1]].line;
+    assert.equal(w.unionable().length, 0, k);
+    w.weapons[u.of[1]] = 3; w.refresh();
+    const c = w.choices().find(x => x.type === 'union');
+    assert.equal(c?.id, k);
+    const used = w.slotsUsed(w.weapons), raw = w.raw(u.of[0]), [a, b] = u.of, pt = { ...w.points };
+    w.apply(c);
+    assert.equal(w.slotsUsed(w.weapons), used - 1);
+    near(w.raw(a), raw * UNION_MUL, k);
+    if (WEAPONS[a].line) assert.ok(w.points[WEAPONS[a].line] > pt[WEAPONS[a].line]);
+    assert.equal(w.unionable().length, 0);
+    assert.ok(w.pool().some(x => x.id === b && x.lv === 4), '合体のあとも、それぞれ強化できる');
+  }
+  const w = quiet({ weapons: { shot: 1, bolt: 3, nova: 3, frost: 5 } });
+  assert.equal(w.unionable().length, 0, '決まった組でなければ合体しない');
+  // 1つの武器が合体できるのは1回だけ
+  Object.assign(w.weapons, { orbit: 3, necro: 3 }); w.refresh();
+  assert.deepEqual(w.unionable().map(c => c.id).sort(), ['halo', 'static', 'wail', 'zap']);
+  w.apply({ type: 'union', id: 'zap' });
+  assert.deepEqual(w.unionable().map(c => c.id), ['halo']);
+});
+
+test('合体：12組それぞれに、合体前にはなかった効果がある', () => {
+  const on = (k, over, go) => [false, true].map(joined => {
+    const log = {}, w = quiet({ weapons: { shot: 1, ...Object.fromEntries(UNIONS[k].of.map(id => [id, 3])) } }, { emit: t => { log[t] = (log[t] || 0) + 1; } });
+    if (joined) w.apply({ type: 'union', id: k });
+    Object.assign(w, over?.(w) || {});
+    return go(w, log);
+  });
+  const soul = (x, y) => ({ kind: 'necro', x, y, r: 13, hits: 5, life: 14, of: 'drone', glyph: '縺' });
+  const more = (k, [a, b], msg = '') => assert.ok(b > a, `${k} ${msg} ${a} → ${b}`);
+  const took = e => 1e7 - e.hp;
+  more('zap', on('zap', null, w => { w.addAlly(soul(200, 0)); w.addAlly(soul(200, 200)); const e = dummy(w, 200, 100); step(w, 1 / 60); return took(e); }));
+  more('halo', on('halo', null, w => { const e = dummy(w, 225, 0, { dot: 1 }); w.updateEnemies(1 / 60); return took(e); })); // 元の結界は届かず、活字のまわりだけが届く
+  more('redline', on('redline', null, w => { dummy(w, 300, 0, { hp: 2e7 }); const e = dummy(w, 150, 0); w.fireSnipe(); return took(e); }));
+  more('burst', on('burst', null, w => { w.mines = [{ x: 100, y: 0, t: 1, rot: 0 }]; const e = dummy(w, 130, 0); w.fireNova(true); assert.equal(w.mines.length, 1); return took(e); }));
+  more('bomber', on('bomber', null, w => { dummy(w, 300, 0); w.hitKey('a'); let n = 0; for (let i = 0; i < 300; i++) { w.updateSentry(1 / 60); n = Math.max(n, w.missiles.length); } return n; }));
+  more('sticky', on('sticky', null, (w, log) => { dummy(w, 150, 0); w.mineArea = [900, 900]; step(w, 5); return log.boom || 0; }));
+  more('volley', on('volley', w => ({ weapons: { shot: 3, clone: 3 } }), w => { dummy(w, 300, 0); w.hitKey('a'); return w.bullets.filter(b => b.src === 'clone').length; }));
+  more('static', on('static', null, w => { const [x, y] = w.orbitBlades()[0]; dummy(w, x, y); const e = dummy(w, x + 180, y); w.updateOrbit(1 / 60); return took(e); }));
+  more('wail', on('wail', null, w => { w.addAlly(soul(400, 0)); const e = dummy(w, 430, 0); w.fireNova(true); return took(e); }));
+  more('mirror', on('mirror', null, (w, log) => { dummy(w, 300, 0); w.fireLaser(); return log.laser; }));
+  more('glue', on('glue', null, w => { dummy(w, 300, 0); w.fireMissiles(true); for (let i = 0; i < 90; i++) w.updateMissiles(1 / 60); return w.puddles.length; }));
+  more('mark', on('mark', null, w => { dummy(w, 100, 0, { hp: 1e6 }); const e = dummy(w, -300, 0); w.fireSnipe(); return w.prey === e ? 1 : 0; }));
+});
+
+test('合体の設計図：必要なLvが1つずつ下がる', () => {
+  const w = quiet({ weapons: { shot: 1, necro: 1, bolt: 2 } });
+  assert.equal(w.unionable().length, 0);
+  special(w, 'plan'); assert.equal(w.unionLv, 2); assert.equal(w.unionable().length, 0);
+  special(w, 'plan'); assert.equal(w.unionLv, 1); assert.equal(w.unionable()[0].id, 'zap');
 });
 
 test('特別強化：復活・選択肢・引き直し・系統ポイント・最大HP', () => {
@@ -145,8 +215,8 @@ test('特別強化：復活・選択肢・引き直し・系統ポイント・�
   w.inv = 0; w.hurt(500); assert.equal(w.state, 'dead');
   const v = new World();
   special(v, 'wide');
-  assert.equal(v.choices().length, 4); assert.equal(new Set(v.choices().map(c => c.id)).size, 4);
   v.apply({ type: 'weapon', id: 'nova', line: 'exact', lv: 1 });
+  assert.equal(v.choices().length, 4); assert.equal(new Set(v.choices().map(c => c.id)).size, 4);
   special(v, 'wide'); assert.equal(v.choices().length, 5);
   const n = v.rerolls; special(v, 'redraw'); assert.equal(v.rerolls, n + 4);
   const pt = v.points.exact, xp = v.s.xp; special(v, 'major'); assert.equal(v.points.exact, pt + 4); assert.ok(v.ranks.exact >= 1);
@@ -155,7 +225,7 @@ test('特別強化：復活・選択肢・引き直し・系統ポイント・�
   v.apply({ type: 'passive', id: 'hp', line: 'defend', lv: 1 }); assert.equal(v.maxHp, 185);
 });
 
-test('系統：最初は3系統の武器が並び、その後は伸ばしている系統が必ず混ざる', () => {
+test('系統：最初は全系統の武器が1つずつ並び、その後は伸ばしている系統が必ず混ざる', () => {
   const w = new World();
   assert.deepEqual(w.choices().map(c => c.line).sort(), Object.keys(LINES).sort());
   assert.ok(w.choices().every(c => c.type === 'weapon'));
@@ -171,25 +241,26 @@ test('系統：ポイントがたまるとランクが上がり、その系統�
   assert.equal(w.points.defend, 9);
   assert.deepEqual(ups, [['defend', 1], ['defend', 2]]);
   assert.equal(w.lineMul('defend'), 1.5);
-  assert.ok(w.lineMul('speed') < 1);
+  assert.equal(w.lineMul('speed'), 1);
+  near(w.hit('sentry'), w.raw('sentry') * 1.5);
   const hp = w.hp; w.hurt(10); assert.equal(hp - w.hp, 7); // ランクII：ダメージ −30%
 });
 
-test('速さは打つ速さ、正確さはノーミスで威力が変わる', () => {
-  const w = new World({ difficulty: 'normal', practice: true });
+test('速さの武器は打/分、正確さの武器はノーミスで威力が変わる', () => {
+  const w = quiet({ weapons: { shot: 1, laser: 5, snipe: 1 } });
   const type = (n, kpm) => { for (let i = 0; i < n; i++) { w.hitKey('a'); step(w, 60 / kpm); } };
-  type(60, 100); const slow = w.lineMul('speed');
-  type(60, 250); const fast = w.lineMul('speed');
+  type(60, 100); const slow = w.raw('laser'); assert.ok(w.spd > 85 && w.spd < 115, w.spd);
+  type(100, 250); const fast = w.raw('laser'); assert.ok(w.spd > 220 && w.spd < 270, w.spd);
   assert.ok(fast > slow * 1.2, `${slow} → ${fast}`);
-  step(w, 8); assert.ok(w.tempo < 0.1);
-  const focused = w.lineMul('exact');
-  const clean = w.clean; w.miss();
-  assert.ok(clean > 50); assert.equal(w.focus, 0.5, '集中はミスで半分');
-  assert.ok(w.lineMul('exact') < focused);
+  assert.equal(w.clean, 100, '正確さは100まで');
+  step(w, 14); assert.ok(w.tempo < 0.1); // 手を止めると下がる
+  const sharp = w.raw('snipe'); w.miss();
+  assert.equal(w.clean, 50, '正確さはミスで半分');
+  near(w.raw('snipe'), sharp - 50 * WEAPONS.snipe.lv[0].acc);
   // 朱筆スナイプは、ミスすると数え直し
-  w.weapons.snipe = 1; w.refresh(); w.clean = 0;
+  w.clean = 0;
   let shots = 0; w.emit = t => { if (t === 'snipe') shots++; };
-  for (let i = 0; i < 60; i++) { if (i % 10 === 9) w.miss(); else w.hitKey('a'); w.spawn('tank', 200, 0, { age: 1 }); }
+  for (let i = 0; i < 60; i++) { if (i % 10 === 9) w.miss(); else w.hitKey('a'); dummy(w, 200, 0); }
   assert.equal(shots, 0);
   for (let i = 0; i < 16; i++) w.hitKey('a');
   assert.equal(shots, 1);
@@ -207,9 +278,18 @@ test('最終ボスを倒すとクリア、続行するとエンドレス', () =>
   assert.ok(w.boss);
 });
 
-test('育ち方：グラフの形が「早熟・堅実・大器晩成」の名前どおり', () => {
-  for (const [id, d] of [...Object.entries(WEAPONS), ...Object.entries(PASSIVES)]) {
-    const p = d.lv.map(x => (d.power ? d.power(x) : Math.abs(x))), mid = p[2] / p[4];
+test('育ち方：早熟は基礎が高く、大器晩成は攻撃力を育てるほど強い', () => {
+  const at = (x, atk) => Dopa.parts(x, { ad: atk, ap: atk, any: atk, spd: 150, acc: 50, hp: 100, army: 4 }).reduce((n, p) => n + p[1], 0);
+  for (const [id, d] of Object.entries(WEAPONS)) {
+    const k = at(d.lv[4], 100) / at(d.lv[4], 10); // 攻撃力が10倍になったとき、威力は何倍になるか
+    assert.ok({ early: k <= 1.9, steady: k >= 2.4 && k <= 3.5, late: k >= 3.9 }[d.grow], `${id} ${d.grow} ${k.toFixed(2)}`);
+    for (let i = 1; i < 5; i++) {
+      const [a, b] = [d.lv[i - 1], d.lv[i]], up = Object.keys(b).some(x => (['every', 'cd'].includes(x) ? b[x] < a[x] : b[x] > a[x]));
+      assert.ok(up && at(b, 40) >= at(a, 40), `${id} Lv${i + 1} で強くなっていない`);
+    }
+  }
+  for (const [id, d] of Object.entries(PASSIVES)) {
+    const p = d.lv.map(Math.abs), mid = p[2] / p[4];
     for (let i = 1; i < 5; i++) assert.ok(p[i] > p[i - 1], `${id} Lv${i + 1} で弱くなっている`);
     assert.ok({ early: mid >= 0.65, steady: mid >= 0.4 && mid <= 0.62, late: mid <= 0.38 }[d.grow], `${id} ${d.grow} ${mid.toFixed(2)}`);
   }
@@ -238,4 +318,128 @@ test('2段階アップは、Lvもポイントも2つ進む', () => {
   assert.equal(w.weapons.bolt, 4);
   assert.equal(w.points.speed, 4);
   assert.equal(w.lucky({ type: 'weapon', id: 'nova', lv: 1 }).step, undefined); // 新しく取るときは1段階
+});
+
+test('召喚：ドローンは上限まで作られて敵を倒し、ネクロマンサーは倒した敵を仲間にする', () => {
+  const w = new World({ practice: true, difficulty: 'normal', rng: () => 0.1 });
+  Object.assign(w, { weapons: { shot: 1, ram: 1, necro: 1 }, updateSpawns() {} });
+  w.enemies = []; w.refresh();
+  step(w, 4);
+  assert.equal(w.count('ram'), WEAPONS.ram.lv[0].n);
+  const foe = w.spawn('drone', 200, 0, { hp: 1, max: 1, age: 1 });
+  step(w, 3);
+  assert.ok(foe.dead && w.stats.dmg.ram > 0);
+  assert.equal(w.count('necro'), 1);
+  for (let i = 0; i < 20; i++) w.kill(w.spawn('drone', 300, 0, { age: 1 }), 'shot');
+  assert.equal(w.count('necro'), WEAPONS.necro.lv[0].n);
+  w.kill(w.spawn('gold', 300, 0, { age: 1 }), 'shot');
+  step(w, 15);
+  assert.equal(w.count('necro'), 0); // 時間がたつと消える
+});
+
+test('召喚：増員とランクIIで上限が増え、影武者は打鍵に合わせて撃つ', () => {
+  const w = new World({ practice: true });
+  Object.assign(w, { weapons: { shot: 1, ram: 5, clone: 4 }, passives: { crew: 2 }, updateSpawns() {} });
+  w.enemies = []; w.refresh();
+  assert.equal(w.s.allies, 4);
+  step(w, 12);
+  assert.equal(w.count('ram'), WEAPONS.ram.lv[4].n + 4);
+  assert.equal(w.army, 1);
+  w.spawn('tank', 250, 0, { hp: 1e6, max: 1e6, age: 1 });
+  w.hitKey('a');
+  assert.equal(w.bullets.filter(b => b.src === 'clone').length, 2);
+});
+
+test('召喚：ランクIIIで、仲間が消えるときに爆発する', () => {
+  const boom = n => {
+    const seen = [], w = new World({ practice: true, emit: t => seen.push(t) });
+    Object.assign(w, { updateSpawns() {}, enemies: [], lineBonus: { summon: n } }); w.refresh();
+    const e = w.spawn('tank', 70, 200, { hp: 1e6, max: 1e6, age: 1, spd: 0 }); // 体当たりは届かず、爆発だけが届く距離
+    w.addAlly({ kind: 'soul', x: 0, y: 200, r: 11, hits: 1, life: 0.01, of: 'drone', glyph: '縺' });
+    w.updateAllies(0.02);
+    return [seen.includes('boom'), seen.includes('allyGone'), e.hp < 1e6, w.allies.length];
+  };
+  assert.deepEqual(boom(0), [false, true, false, 0]);
+  assert.deepEqual(boom(15), [true, false, true, 0]);
+});
+
+test('一本槍：1つだけ残してLvを受け継ぎ、上限なしで強くなり続ける', () => {
+  const w = new World({ practice: true });
+  Object.assign(w, { weapons: { shot: 5, bolt: 3, orbit: 2 } }); w.refresh();
+  assert.equal(w.soloGain(['bolt']), 7);
+  w.goSolo(['bolt']);
+  assert.deepEqual(w.weapons, { bolt: 10 });
+  assert.equal(w.slots('atk'), 1);
+  near(w.raw('bolt'), (WEAPONS.bolt.lv[4].dmg + WEAPONS.bolt.lv[4].ap * 10) * (1 + Dopa.SOLO_STEP * 5));
+  assert.equal(w.weapon('shot').dmg, WEAPONS.shot.lv[0].dmg); // 打鍵弾を手放しても撃てる
+  const other = w.pool().filter(c => c.type === 'weapon');
+  assert.deepEqual(other.map(c => [c.id, c.lv]), [['bolt', 11]]);
+  let last = w.raw('bolt');
+  for (let i = 0; i < 30; i++) {
+    const c = w.choices().find(x => x.type === 'weapon');
+    assert.equal(c.id, 'bolt');
+    w.apply(c);
+    assert.ok(w.raw('bolt') > last); last = w.raw('bolt');
+  }
+  w.passives.haste = 1;
+  assert.ok(w.canEvolve('bolt'));
+  w.apply({ type: 'evolve', id: 'bolt', line: 'speed' });
+  assert.equal(w.weapon('bolt').every, WEAPONS.bolt.evo.every);
+  assert.ok(w.raw('bolt') > last);
+  step(w, 5); w.hitKey('a');
+});
+
+test('一本槍：合体した2つはまとめて残せる。片方だけ残すと合体は解ける', () => {
+  const w = new World(), has = () => w.specialPool().some(c => c.id === 'solo');
+  assert.equal(has(), false);
+  Object.assign(w, { weapons: { shot: 2, bolt: 3, necro: 3 } }); w.refresh();
+  assert.equal(has(), true);
+  w.apply({ type: 'union', id: 'zap' });
+  w.goSolo(['bolt', 'necro']);
+  assert.deepEqual(w.weapons, { bolt: 4, necro: 4 });
+  assert.equal(w.slotsUsed(w.weapons), 1);
+  assert.equal(w.boost('necro'), UNION_MUL);
+  const v = new World(); Object.assign(v, { weapons: { shot: 2, bolt: 3, necro: 3 } }); v.apply({ type: 'union', id: 'zap' });
+  v.goSolo(['bolt']);
+  assert.deepEqual([v.unions, v.fused, v.boost('bolt', 5)], [{}, {}, 1]);
+  step(v, 1);
+});
+
+test('一本槍：打鍵弾だけを残しても、選択肢がそろう', () => {
+  const w = new World({ practice: true });
+  Object.assign(w, { weapons: { shot: 1, bolt: 2 } }); w.refresh();
+  w.goSolo(['shot']);
+  assert.equal(w.main, null);
+  for (let i = 0; i < 30; i++) {
+    const list = w.choices();
+    assert.equal(list.length, 3); assert.ok(list.every(Boolean)); assert.ok(list.some(c => c.id === 'shot'));
+    w.apply(list.find(c => c.id === 'shot')); step(w, 0.1);
+  }
+});
+
+test('力こぶ・元気百倍：お互いの伸びた分を変換し、両方持っても増え続けない', () => {
+  const w = new World(), has = id => w.specialPool().some(c => c.id === id), sp = id => w.apply({ type: 'special', id, lv: 1 });
+  assert.ok(!has('brawn') && !has('vigor'));
+  Object.assign(w.passives, { atk: 5, hp: 4 }); w.refresh(); // 物攻+80、厚紙のおまけで物攻+12、最大HP+80
+  assert.deepEqual(w.bonus, { atk: 92, hp: 80 });
+  assert.ok(has('brawn') && has('vigor'));
+  sp('brawn'); assert.equal(w.maxHp, 226);
+  const { ad, ap } = w.st;
+  sp('vigor'); assert.equal(w.maxHp, 226);
+  near(w.st.ad, ad + 24); near(w.st.ap, ap + 24);
+  sp('brawn'); sp('vigor');
+  for (let i = 0; i < 5; i++) w.refresh();
+  assert.equal(w.maxHp, 272); near(w.st.ad, ad + 48);
+});
+
+test('本棚の増設：攻撃もステータスも1枠ずつ増える。一本槍のあとはステータスだけ', () => {
+  const w = new World();
+  Object.assign(w, { weapons: { shot: 1, bolt: 1, laser: 1, nova: 1, ram: 1 }, passives: { atk: 1, xp: 1, hp: 1, crit: 1, crew: 1 } }); w.refresh();
+  const fresh = () => ['weapon', 'passive'].map(t => w.pool().some(c => c.type === t && c.lv === 1));
+  assert.deepEqual(fresh(), [false, false]);
+  w.apply({ type: 'special', id: 'shelf', lv: 1 });
+  assert.deepEqual(fresh(), [true, true]);
+  assert.deepEqual([w.slots('atk'), w.slots('sts')], [6, 6]);
+  w.goSolo(['ram']);
+  assert.deepEqual([w.slots('atk'), w.slots('sts')], [1, 6]);
 });

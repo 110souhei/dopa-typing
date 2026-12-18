@@ -1,7 +1,7 @@
 // 画面の切り替え・打鍵・HUD。World（ルール）と Renderer（絵）と Audio（音）をつなぐ。
 (() => {
   'use strict';
-  const { Romaji, World, Renderer, Audio, Source, Items, Preview, SPECIALS, FUSE_MUL, LINES, RANK_AT, RANK_NAME, DIFFICULTY, WAVES, RANKS, WEAPON_SLOTS, PASSIVE_SLOTS, tierColor, tierIndex } = Dopa;
+  const { Romaji, World, Renderer, Audio, Source, Items, Preview, SPECIALS, STATS, UNIONS, LINES, RANK_AT, RANK_NAME, DIFFICULTY, WAVES, RANKS, SLOTS, tierColor, tierIndex } = Dopa;
   const { $, $$, el, fmt, mmss, store, save, toast, pulse } = Dopa.UI;
 
   const R = new Renderer($('#cv'));
@@ -136,7 +136,7 @@
     drawUnits();
     R.write(it.phrase.units.map(u => u.s).join(''), tierColor(world.combo, R.time));
     world.phraseDone(!phraseMiss);
-    if (it.end && world.state === 'run') { const k = world.loopDone(); if (k) banner(stream.looping ? `${world.stats.loops + 1}周目` : '打ち切り！', `攻撃力 +${(5 * k).toFixed(k < 1 ? 1 : 0)}%`, 'loop'); }
+    if (it.end && world.state === 'run') { const k = world.loopDone(); if (k) banner(stream.looping ? `${world.stats.loops + 1}周目` : '打ち切り！', `物攻・魔攻 +${(5 * k).toFixed(k < 1 ? 1 : 0)}%`, 'loop'); }
     if (world.state !== 'run') return;
     setPhrase(cursor + 1);
   }
@@ -235,15 +235,14 @@
     if (screen === 'level' || (screen === 'chest' && !spinning())) {
       if (key === 'ArrowRight' || key === 'ArrowLeft') { e.preventDefault(); focusCard(key === 'ArrowRight' ? 1 : -1); return; }
       if (isLocked()) { e.preventDefault(); return; }
-      if (digit >= 0) { e.preventDefault(); $$(`#${screen} .card`)[digit]?.click(); } else if (screen === 'level' && /^r$/i.test(key)) reroll(); else if (screen === 'level' && /^g$/i.test(key)) fuseFromLevel();
+      if (digit >= 0) { e.preventDefault(); $$(`#${screen} .card`)[digit]?.click(); } else if (screen === 'level' && /^r$/i.test(key)) reroll();
       return;
     }
     if (isLocked()) { e.preventDefault(); return; }
     if (screen === 'chest') { if (key === 'Enter' || key === ' ' || digit >= 0) { e.preventDefault(); stopAll(); } return; }
-    if (screen === 'fuse') {
-      if (key === 'Escape') { e.preventDefault(); closeFuse(); }
-      if (digit >= 0) { e.preventDefault(); $$('#fuse .mat')[digit]?.click(); }
-      if (key === 'Enter' && mats.length === 2 && document.activeElement?.id !== 'fuse-later') { e.preventDefault(); doFuse(); }
+    if (screen === 'keep') {
+      if (digit >= 0) { e.preventDefault(); $$('#keep .mat')[digit]?.click(); }
+      if (key === 'Enter' && keep !== null) { e.preventDefault(); doKeep(); }
       return;
     }
     if (screen === 'pause') { if (e.key === 'Escape') resume(); return; }
@@ -257,7 +256,7 @@
     show('play'); rampT = ramp; timeScale = 0.12; Audio.unduck();
     drawSlots();
     for (const c of gained) document.querySelector(`#hud-l [data-id="${c.id}"]`)?.closest('.cap').classList.add('got');
-    if (gained.length === 1) { const d = Items.describe(gained[0]); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
+    if (gained.length === 1) { const d = Items.describe(gained[0], world); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
     gained = [];
     if (notice) { banner(...notice); notice = null; }
   }
@@ -314,12 +313,10 @@
     show('level'); lockInput(450); Audio.duck(9999); Audio.sfx.ui();
   }
   function drawCards() {
-    $('#level .sub').textContent = `レベル ${world.level - world.pendingLevels}` + (world.pendingLevels ? ` ・ あと${world.pendingLevels}回選べます` : '');
+    $('#level .sub').replaceChildren(`レベル ${world.level - world.pendingLevels}${world.pendingLevels ? `（あと${world.pendingLevels}回選べます）` : ''}`, Items.statline(world));
     dealCards('#level', offer, choose);
     $('#reroll').replaceChildren(el('kbd', '', 'R'), ` 引き直す（残り${world.rerolls}）`);
     $('#reroll').disabled = !world.rerolls;
-    $('#fuse-open').hidden = !world.canFuse;
-    $('#fuse-open b').textContent = `（残り${world.fuseRights}）`;
   }
   function reroll() { if (!world.rerolls || isLocked()) return; world.rerolls--; offer = world.choices(); drawCards(); Audio.sfx.ui(); lockInput(200); }
   $('#reroll').onclick = reroll;
@@ -330,6 +327,7 @@
     Audio.sfx.select();
     world.apply(offer[i]);
     drawHave('#level', null);
+    $('#level .sub').lastChild.replaceWith(Items.statline(world));
     setTimeout(() => { if (screen === 'level') nextPending(); }, 380);
   }
 
@@ -337,7 +335,7 @@
   let chest = null;
   const spinning = () => !!chest && chest.n < chest.offer.length;
   function openChest() {
-    chest = { ...world.openChest(), n: 0, timer: 0, fuse: false };
+    chest = { ...world.openChest(), n: 0, timer: 0, got: [] };
     const faces = Object.values(SPECIALS).map(x => x.icon);
     $('#chest').className = 'screen over';
     $('#chest h2').textContent = '宝箱!'; $('#chest .sub').textContent = '何が出るかな';
@@ -374,53 +372,46 @@
     cards[i].classList.add('picked');
     Audio.sfx.select();
     world.apply(c);
-    chest.fuse ||= c.id === 'fuse';
+    chest.got.push(c.id);
     drawHave('#chest', null);
     if (--chest.picks > 0) { lockInput(200); $('#chest .sub').textContent = 'もう1つ選べます'; return; }
     lockInput(400);
     freeze('#chest');
     cards.forEach(n => { if (!n.classList.contains('picked')) n.classList.add('gone'); });
-    const toFuse = chest.fuse && world.canFuse;
+    const solo = chest.got.includes('solo');
     chest = null;
-    setTimeout(() => { if (screen === 'chest') { if (toFuse) openFuse('chest'); else nextPending(); } }, 420);
+    setTimeout(() => { if (screen === 'chest') { if (solo) openKeep(); else nextPending(); } }, 420);
   }
-
-  // ---- 合成：2つを選んで1枠にまとめる ----
-  let mats = [], fuseFrom = '';
-  function openFuse(from) { mats = []; fuseFrom = from; drawFuse(); show('fuse'); lockInput(250); Audio.duck(9999); }
-  function fuseFromLevel() { if (world.canFuse && !isLocked()) { Audio.sfx.ui(); openFuse('level'); } }
-  function closeFuse() { if (fuseFrom === 'level') { drawCards(); show('level'); } else nextPending(); }
-  function drawFuse() {
-    let n = 0;
-    $('#fuse .mats').replaceChildren(...[['atk', world.weapons], ['sts', world.passives]].map(([kind, owned]) => {
-      const ids = world.fusable(owned);
-      return el('div', ids.length < 2 ? 'few' : '', Items.kindTag(kind), el('div', '', ...ids.map(id => {
-        const b = el('button', 'mat' + (mats.includes(id) ? ' on' : ''), el('kbd', '', String(++n % 10)), Items.ownedCap(world, id), el('span', '', Items.ownedName(world, id), el('small', '', world.evolved[id] ? '進化' : `Lv${owned[id]}`)));
-        b.type = 'button'; b.disabled = ids.length < 2; b.onclick = () => { if (!isLocked()) pickMat(id); };
-        return b;
-      }), ids.length ? null : el('small', '', '合成できるものがありません')));
-    }));
-    const [a, b] = mats, two = mats.length === 2;
-    $('#fuse .made').className = 'made' + (two ? ' ready' : '');
-    $('#fuse .made').replaceChildren(...(two
-      ? [Items.ownedCap(world, a), el('b', '', '＋'), Items.ownedCap(world, b), el('b', '', '→'), Items.groupCap(world, mats), el('span', '', `${Items.ownedName(world, a)}＋${Items.ownedName(world, b)}`, el('small', '', `1枠にまとまって、どちらも効果${FUSE_MUL}倍。${Items.kindOf(a) === 'atk' ? '攻撃' : 'ステータス'}アイテムの枠が1つ空きます`))]
-      : [el('span', '', mats.length ? 'もう1つ選んでください' : '数字キーかクリックで、2つ選んでください')]));
-    $('#fuse-ok').disabled = !two;
+  // ---- 一本槍：残す攻撃アイテムを1つ選ぶ ----
+  // いま合体できる組も、合体させてまとめて残せる
+  let keep = null;
+  function openKeep() { keep = null; drawKeep(); show('keep'); lockInput(250); Audio.duck(9999); }
+  const keepSets = () => [...world.unionable().map(c => ({ union: c.id, ids: UNIONS[c.id].of, name: UNIONS[c.id].name, icon: Items.pairCap(UNIONS[c.id].of) })), ...Items.groups(world, world.weapons).map(ids => ({ ids, name: Items.groupName(world, ids), icon: Items.groupCap(world, ids) }))];
+  const soloLv = ids => { const g = world.soloGain(ids); return ids.map(id => world.weapons[id] + g).join('＋'); };
+  function drawKeep() {
+    const sets = keepSets(), on = keep === null ? null : sets[keep];
+    $('#keep .mats').replaceChildren(el('div', '', Items.kindTag('atk'), el('div', '', ...sets.map((x, i) => {
+      const b = el('button', 'mat' + (keep === i ? ' on' : ''), el('kbd', '', String((i + 1) % 10)), x.icon, el('span', '', x.name, el('small', '', `${x.union ? '合体して ' : ''}Lv${x.ids.map(id => world.weapons[id]).join('＋')} → Lv${soloLv(x.ids)}`)));
+      b.type = 'button'; b.onclick = () => { if (!isLocked()) { keep = i; Audio.sfx.ui(); drawKeep(); } };
+      return b;
+    }))));
+    $('#keep .made').className = 'made' + (on ? ' ready' : '');
+    const drop = on && Object.keys(world.weapons).filter(id => !on.ids.includes(id));
+    $('#keep .made').replaceChildren(...(on
+      ? [on.icon.cloneNode(true), el('span', '', `${on.name}　Lv${soloLv(on.ids)}`, el('small', '', `手放す：${drop.map(id => Items.ownedName(world, id)).join('、') || 'なし'}${drop.includes('shot') ? '（打鍵弾はLv1に戻って撃ち続けます）' : ''}`))]
+      : [el('span', '', '数字キーかクリックで、残すものを選んでください')]));
+    $('#keep-ok').disabled = !on;
   }
-  function pickMat(id) {
-    if (mats.includes(id)) mats = mats.filter(x => x !== id);
-    else { if (mats.length && Items.kindOf(mats[0]) !== Items.kindOf(id)) mats = []; mats = [...mats.slice(0, 1), id]; }
-    Audio.sfx.ui(); drawFuse();
+  function doKeep() {
+    const on = keep !== null && keepSets()[keep];
+    if (isLocked() || !on) return;
+    if (on.union) world.apply({ type: 'union', id: on.union, lv: 1 });
+    world.goSolo(on.ids);
+    keep = null; lockInput(900); Audio.sfx.evolve();
+    $('#keep .made').classList.add('done'); $('#keep-ok').disabled = true;
+    setTimeout(() => { if (screen === 'keep') nextPending(); }, 850);
   }
-  function doFuse() {
-    if (isLocked() || mats.length < 2 || !world.fuse(...mats)) return;
-    lockInput(900); Audio.sfx.evolve();
-    $('#fuse .made').classList.add('done'); $('#fuse-ok').disabled = true;
-    setTimeout(() => { if (screen === 'fuse') closeFuse(); }, 850);
-  }
-  $('#fuse-open').onclick = fuseFromLevel;
-  $('#fuse-ok').onclick = doFuse;
-  $('#fuse-later').onclick = () => { if (!isLocked()) closeFuse(); };
+  $('#keep-ok').onclick = doKeep;
 
   // ================= ゲーム内の出来事 =================
   let praiseT = 0;
@@ -444,7 +435,7 @@
       case 'heal': if (!b) S.heal(); break;
       case 'comboMark': S.combo(a); banner(`${a}コンボ`, a % 100 === 0 ? '指が止まらない' : '', 'combo'); break;
       case 'gaugeFull': S.gaugeFull(); break;
-      case 'fever': S.fever(); banner('ドパ解放', '攻撃力2倍', 'fever'); document.body.classList.add('fever'); break;
+      case 'fever': S.fever(); banner('ドパ解放', '威力2倍', 'fever'); document.body.classList.add('fever'); break;
       case 'feverEnd': document.body.classList.remove('fever'); break;
       case 'boss': S.warn(); $('#boss').hidden = false; banner(a.name, 'ノーミスで文節を打つと盾が速く割れる', 'boss'); break;
       case 'shieldHit': S.shield(); break;
@@ -460,12 +451,14 @@
       case 'gold': S.gold(); break;
       case 'loop': S.loop(a); break;
       case 'evolve': S.evolve(); break;
-      case 'fuse': notice ??= ['合成！', [a, b].map(id => Items.ownedName(world, id)).join('＋'), 'loop']; break;
+      case 'raise': S.raise(); break;
+      case 'solo': notice = ['一本槍！', `${a.map(id => `${Items.ownedName(world, id)} Lv${world.weapons[id]}`).join('＋')}　まだまだ伸びる`, 'loop']; a.forEach(id => Items.record({ type: 'weapon', id, lv: world.weapons[id] })); break;
+      case 'union': S.evolve(); notice = [UNIONS[a].name, UNIONS[a].desc, 'loop']; break;
       case 'revive': S.loop(1); slowT = 0.6; banner('再版決定！', a ? `復活した　あと${a}回` : '復活した　敵を押し返した', 'loop'); drawSlots(); break;
       case 'snipe': S.snipe(); break;
       case 'counter': S.nova(); break;
       case 'gain': { gained.push(a); const name = Items.record(a); if (name) { fresh.push(name); drawDexCount(); } break; }
-      case 'rank': notice = [`${LINES[a].name} ランク${RANK_NAME[b]}`, LINES[a].ranks[b - 1], 'rank']; document.documentElement.style.setProperty('--rank', LINES[a].color); break;
+      case 'rank': if (!notice || notice[2] === 'rank') notice = [`${LINES[a].name} ランク${RANK_NAME[b]}`, LINES[a].ranks[b - 1], 'rank']; document.documentElement.style.setProperty('--rank', LINES[a].color); break;
       case 'dead': S.dead(); $('#boss').hidden = true; document.body.classList.remove('fever'); setTimeout(() => { if (world?.state === 'dead') finish(false); }, 900); break;
       case 'clear': S.clear(); document.body.classList.remove('fever'); setTimeout(() => { if (world?.state === 'clear') finish(true); }, 1900); break;
     }
@@ -474,11 +467,13 @@
   // ================= HUD =================
   function drawSlots() {
     const row = (kind, label, owned, slots) => {
-      const sets = Items.groups(world, owned), lv = id => (world.evolved[id] ? '極' : String(owned[id]));
-      return el('div', 'srow', el('span', '', label), ...sets.map(ids => Items.groupCap(world, ids, el('i', '', ids.map(lv).join('・')))), ...Array.from({ length: slots - sets.length }, () => Items.cap(kind + ' none', '#59526a', '')));
+      const sets = Items.groups(world, owned), lv = id => (world.evolved[id] ? '極' : '') + (world.evolved[id] && !world.solo ? '' : owned[id]);
+      return el('div', 'srow' + (slots > SLOTS ? ' tight' : ''), el('span', '', label), ...sets.map(ids => Items.groupCap(world, ids, el('i', '', ids.map(lv).join('・')))), ...Array.from({ length: slots - sets.length }, () => Items.cap(kind + ' none', '#59526a', '')));
     };
     $('#hud-sp').replaceChildren(...(Items.specials(world) || []));
-    $('#slots').replaceChildren(row('atk', '攻撃', world.weapons, WEAPON_SLOTS), row('sts', 'ステータス', world.passives, PASSIVE_SLOTS));
+    const more = world.slots('sts') > SLOTS; // 枠が増えたら、見出しを短くして1行に収める
+    $('#slots').classList.toggle('more', more);
+    $('#slots').replaceChildren(row('atk', '攻撃', world.weapons, world.slots('atk')), row('sts', more ? 'ステ' : 'ステータス', world.passives, world.slots('sts')));
     $('#hud-lines').replaceChildren(...Object.keys(LINES).filter(k => world.points[k]).sort((a, b) => world.points[b] - world.points[a]).map(k => {
       const pt = world.points[k], r = world.ranks[k], from = r ? RANK_AT[r - 1] : 0, to = RANK_AT[r];
       const bar = el('i'), n = el('div', '', Items.lineTag(k), el('b', '', RANK_NAME[r] || '−'), el('span', 'bar', bar), el('span', 'pt', to ? `${pt}/${to}` : '最大'));
@@ -493,6 +488,9 @@
   const cache = {};
   const put = (sel, v) => { if (cache[sel] !== v) { cache[sel] = v; $(sel).textContent = v; } };
   const width = (sel, v) => { const s = `${Math.round(v * 1000) / 10}%`; if (cache['w' + sel] !== s) { cache['w' + sel] = s; $(sel).style.width = s; } };
+  const HUD_STATS = ['ad', 'ap', 'spd', 'acc'];
+  let statT = 0;
+  $('#hud-stats').replaceChildren(...HUD_STATS.map(k => { const b = el('b', '', '0'), n = el('span', '', STATS[k].name, b); b.id = `stat-${k}`; n.style.setProperty('--c', STATS[k].color); return n; }));
   let comboShown = -1, waitShown = 0, levelShown = 0;
   // 強化を選べることを、打っている文章のすぐ下で知らせる
   function drawReady() {
@@ -519,10 +517,12 @@
     if (w.boss) {
       put('#boss-name', w.boss.name); width('#boss-bar i', Math.max(0, w.boss.hp / w.boss.max));
       put('#boss-tip', w.boss.shield > 0 ? `盾 残り${w.boss.shield}枚：文節を打ち切って割れ` : w.boss.stun > 0 ? '今がチャンス！ ダメージ1.5倍' : '');
+      put('#boss-def', `物防${w.boss.ar}　魔防${w.boss.mr}`);
     }
-    put('#h-score', fmt(s.score)); put('#h-kills', fmt(s.kills)); put('#h-kpm', String(Math.round(w.kpm)));
+    put('#h-score', fmt(s.score)); put('#h-kills', fmt(s.kills)); 
     put('#h-acc', (s.keys + s.misses ? (s.keys / (s.keys + s.misses)) * 100 : 100).toFixed(0) + '%');
-    if (w.main === 'speed' || w.main === 'exact') width('#flow i', w.main === 'speed' ? w.tempo : w.focus);
+    if (w.main && LINES[w.main].meter) width('#flow i', w.meter);
+    if (R.time > statT || R.time < statT - 1) { statT = R.time + 0.2; const st = w.st; for (const k of HUD_STATS) put(`#stat-${k}`, String(Math.round(st[k]))); } // 打/分は揺れるので、0.2秒ごとに書きかえる
     if (cache.awake !== w.awake) { cache.awake = w.awake; $('#combo').classList.toggle('awake', w.awake); }
     put('#h-loop', stream.looping ? `${s.loops + 1}周目` : `${s.loops + 1}本目`);
     if (comboShown !== w.combo) {

@@ -96,6 +96,7 @@
     laser() { if (gate('laser', 0.08)) { tone(900, 0.36, { type: 'sawtooth', g: 0.12, to: 90, bus: shaper }); noise(0.34, { g: 0.14, f: 2600, to: 300 }); } },
     rush() { if (gate('rush', 0.5)) for (let i = 0; i < 4; i++) tone(hz(69 + i * 3), 0.1, { type: 'sawtooth', g: 0.11, at: i * 0.07, bus: shaper }); },
     snipe() { if (gate('snipe', 0.08)) { tone(2400, 0.16, { type: 'square', g: 0.1, to: 300 }); noise(0.12, { g: 0.22, f: 3200, to: 500 }); tone(hz(93), 0.2, { type: 'sine', g: 0.1, at: 0.04 }); } },
+    raise() { if (gate('raise', 0.09)) tone(hz(60), 0.16, { type: 'triangle', g: 0.08, to: hz(79) }); },
     boom() { if (gate('boom', 0.045)) { noise(0.24, { g: 0.24, f: 520, to: 90, type: 'lowpass' }); tone(110, 0.2, { type: 'sine', g: 0.18, to: 40 }); } },
     hurt() { if (gate('hurt', 0.1)) { tone(190, 0.32, { type: 'sawtooth', g: 0.26, to: 42, bus: shaper }); noise(0.2, { g: 0.26, f: 500 }); } },
     heal() { if (gate('heal', 0.15)) [0, 4, 7].forEach((s, i) => tone(hz(76 + s), 0.16, { type: 'sine', g: 0.08, at: i * 0.05 })); },

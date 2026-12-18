@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { World, Renderer, WEAPONS, PASSIVES, SPECIALS, LINES, RANK_AT, RANK_NAME, UI: { el } } = Dopa;
+  const { World, Renderer, WEAPONS, PASSIVES, SPECIALS, UNIONS, LINES, RANK_AT, RANK_NAME, MAX_LV, UI: { el } } = Dopa;
   const TAU = Math.PI * 2, FONT = '700 13px "BIZ UDPGothic","Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif';
 
   // rate: 1秒あたりの打鍵数。tough: 的の硬さ（1発の威力の何倍か）。near/far: 的を置く距離。span: 縦に見える広さ
@@ -11,25 +11,35 @@
     shot: { rate: 6, tough: 2.2, text: true }, bolt: { rate: 11, tough: 1.6 }, laser: { rate: 15, tough: 1.4 }, orbit: { rate: 5, tough: 2.5, near: 130, far: 200, span: 390 },
     nova: { rate: 8, tough: 2.2, near: 100, far: 215, span: 430 }, missile: { rate: 8, tough: 1.8 }, snipe: { rate: 10, tough: 2.4, text: true },
     sentry: { rate: 0, tough: 3 }, frost: { rate: 0, tough: 1.5, near: 120, far: 225, span: 430 }, mine: { rate: 0, tough: 1.4, near: 150, far: 215, spd: 46, span: 430 },
+    ram: { rate: 0, tough: 2.2 }, necro: { rate: 7, tough: 1.5, shot: true }, clone: { rate: 6, tough: 2.2 },
+    // 合体：2つを一緒に動かす。tough は先に書いた武器の威力が基準
+    zap: { rate: 7, tough: 2.4, shot: true }, halo: { rate: 5, tough: 3, near: 130, far: 210, span: 430 }, redline: { rate: 10, tough: 1.2 }, burst: { rate: 8, tough: 2.5, near: 120, far: 215, span: 430 },
+    bomber: { rate: 0, tough: 1.6 }, sticky: { rate: 0, tough: 2.5 }, volley: { rate: 6, tough: 2.2, shot: true }, static: { rate: 5, tough: 1.6, near: 130, far: 210, span: 400 },
+    wail: { rate: 8, tough: 3, shot: true }, mirror: { rate: 12, tough: 3.5 }, glue: { rate: 8, tough: 5 }, mark: { rate: 10, tough: 3 },
   };
+  // 図鑑など、ゲームの外で見せるときのステータス
+  const PLAIN = { ad: 40, ap: 40, any: 40, spd: 150, acc: 50, hp: 130, army: 4 };
   const GRAY = '#b9b1c6'; // 的は目立たない色にして、攻撃のほうを見せる
   const canvas = (w, h) => { const c = el('canvas'); c.style.width = w + 'px'; c.style.height = h + 'px'; return c; };
   const seeded = n => () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
   // ---- 本物のルールを動かす小さな戦場 ----
   class Field {
-    constructor(w, h, { id, lv, evo = null, passives = {}, specials = {}, hpFrom, dummy = false }) {
+    // fix: 固定するステータス（なければ passives などから計算する）。of: 合体の2つ、union: 合体させるか。ref: 的の硬さを決めるLvと進化
+    constructor(w, h, { id, lv, evo = null, passives = {}, specials = {}, fix = null, level = 1, of = null, union = false, ref = null, dummy = false }) {
       this.cv = canvas(w, h);
-      const R = this.R = new Renderer(this.cv, { w, h, scale: dummy ? Math.min(h / 210, w / 240) : h / (SHOW[id].span || 340) }), o = this.o = SHOW[id];
+      const R = this.R = new Renderer(this.cv, { w, h, scale: dummy ? Math.min(h / 210, w / 240) : h / (SHOW[id].span || 340) }), o = this.o = dummy ? { ...SHOW[id], rate: Math.max(6, SHOW[id].rate) } : SHOW[id];
       R.textK = dummy ? 1.6 : o.text ? 1.9 : 0;
       if (dummy) R.cx = w * 0.27;
       const W = this.W = new World({ practice: true, difficulty: 'normal', rng: seeded(7), emit: (...a) => { if (!/^(comboMark|gaugeFull|heal)$/.test(a[0])) R.on(a[0], W, a[1], a[2], a[3], a[4]); } });
-      const def = WEAPONS[id], half = Math.min(h, w) / 2 / R.S;
-      Object.assign(W, { enemies: [], weapons: { [id]: lv }, evolved: evo ? { [id]: evo } : {}, passives, specials, main: evo || def.line, updateSpawns: () => this.refill(), dropXp() {}, hurt() {}, mineArea: [85, 175] });
-      if (id !== 'shot') W.fireShot = () => {};
+      const first = of ? of[0] : id, half = Math.min(h, w) / 2 / R.S;
+      Object.assign(W, { enemies: [], level, weapons: { ...(o.shot ? { shot: 1 } : {}), ...Object.fromEntries((of || [id]).map(x => [x, lv])) }, evolved: evo ? { [id]: evo } : {}, passives, specials, main: evo || WEAPONS[first].line, updateSpawns: () => this.refill(), dropXp() {}, hurt() {}, mineArea: [85, 175] });
+      if (first !== 'shot' && !o.shot) W.fireShot = () => {};
+      if (fix) W.fix = fix;
+      if (union) { W.unions[id] = true; W.fused = { [of[0]]: of[1], [of[1]]: of[0] }; }
       W.refresh(); W.planWave();
-      const s = hpFrom || W.weapon(id);
-      this.hp = (s.dmg || s.dps) * o.tough;
+      this.hp = (o.shot && !of ? W.raw('shot') : W.raw(first)) * o.tough;
+      if (ref) { const keep = [W.weapons, W.evolved]; W.weapons = { ...W.weapons, [id]: ref.lv }; W.evolved = ref.evo ? { [id]: ref.evo } : {}; this.hp = (o.shot ? W.raw('shot') : W.raw(id)) * o.tough * (ref.k || 1); [W.weapons, W.evolved] = keep; }
       this.near = Math.min(o.near || 130, half * 0.8); this.far = Math.max(this.near + 30, Math.min(o.far || 220, (w / 2 / R.S) * 0.9));
       this.dummy = dummy; this.n = dummy ? 1 : w > 160 ? 11 : 7; this.born = 0; this.keys = 0; this.wait = 0;
       this.refill(true);
@@ -46,7 +56,8 @@
     }
     tick(dt) {
       const W = this.W, o = this.o;
-      W.tempo = this.full ? 1 : 0.5; W.clean = this.full ? 50 : 25; W.spin = 0.6; W.fever = 0; W.gauge = 0;
+      if (o.shot) for (const e of W.enemies) e.pend = 0;
+      W.spd = 150; W.clean = this.full ? 100 : 50; W.spin = 0.6; W.fever = 0; W.gauge = 0;
       if (this.dummy) for (const e of W.enemies) { e.x = 112; e.y = 14; e.kx = e.ky = 0; }
       W.step(dt);
       if (o.rate && (this.wait -= dt) <= 0) {
@@ -106,7 +117,7 @@
       const d = Math.min(globalThis.devicePixelRatio || 1, 2), s = SPECIALS[id];
       this.cv.width = w * d; this.cv.height = h * d;
       const k = id === 'major' && world?.main ? world.main : 'exact';
-      Object.assign(this, { w, h, d, id, t: 0, was: s.from + s.add * (n - 1), now: s.from + s.add * n, stock: world ? world.rerolls : 3, hp: world ? world.maxHp : 100, fever: world ? world.s.feverLen : 8, line: k, pt: world ? world.points[k] : 5 });
+      Object.assign(this, { w, h, d, id, t: 0, was: s.from + s.add * (n - 1), now: s.from + s.add * n, stock: world ? world.rerolls : 3, hp: world ? world.maxHp : 100, fever: world ? world.s.feverLen : 8, line: k, pt: world ? world.points[k] : 5, up: world?.bonus || { atk: 70, hp: 100 }, atk: Math.round(world ? Math.max(world.s.ad, world.s.ap) * world.s.atkMul : 40), n, solo: !!world?.solo });
     }
     tick(dt) {
       const g = this.cv.getContext('2d'), { w, h, id, was, now } = this, t = (this.t += dt), cx = w / 2, cy = h / 2, GOLD = '#ffd84a', TXT = '#f5f2ea', SUB = '#c9c3d2';
@@ -120,14 +131,12 @@
       // 上段に「いま」、下段に「取ると」を並べる
       const rows = fn => [['いま', was, 0.3], ['取ると', now, 0.72]].forEach(([name, v, y], i) => { say(name, 10, h * y, i ? GOLD : SUB, 12, 'left'); fn(58, h * y, w - 70, v, i); });
       switch (id) {
-        case 'fuse': {
-          const c = t % 3.8, k = ease((c - 0.6) / 0.5), a = cx - 34, b = cx + 34, done = c > 1.1, y = cy - 10;
-          box(b, y, 40, 40, null, '#59526a', 7, true);
-          if (!done) { box(a, y, 40, 40, '#ff9a2e'); say('雷', a, y, '#0b0a10', 22); const x = b + (a - b) * k; box(x, y, 40, 40, '#ff5fa2'); say('改', x, y, '#0b0a10', 22); say('2枠', cx, h - 18, SUB); } else {
-            const z = 40 * pop(c - 1.1);
-            g.save(); g.beginPath(); g.roundRect(a - z / 2, y - z / 2, z, z, 7); g.clip(); g.fillStyle = '#ff9a2e'; g.fillRect(a - z / 2, y - z / 2, z / 2, z); g.fillStyle = '#ff5fa2'; g.fillRect(a, y - z / 2, z / 2, z); g.restore();
-            box(a, y, z + 4, z + 4, null, GOLD, 8); say('雷', a - z / 4, y, '#0b0a10', 16); say('改', a + z / 4, y, '#0b0a10', 16);
-            say('効果1.5倍', a, h - 18, GOLD, 13); if (c > 1.7) say('空いた', b + 4, h - 18, '#7dffa0', 13);
+        case 'plan': { // 合体に必要なLvが下がる
+          const c = t % 3.6, k = ease((c - 0.8) / 0.4), y = cy - 8, lv = c < 0.5 ? was : now;
+          if (c < 1.3) { [['霊', '#c084ff', -1], ['雷', '#ff9a2e', 1]].forEach(([s, col, d]) => { const x = cx + d * 44 * (1 - k) + d * 14 * k; box(x, y, 36, 36, col); say(s, x, y, '#0b0a10', 20); }); say(`どちらも Lv${lv}`, cx, h - 15, c < 0.5 ? SUB : GOLD, 13); } else {
+            const z = 42 * pop(c - 1.3);
+            box(cx - z / 4, y, z / 2, z, '#c084ff', null, 2); box(cx + z / 4, y, z / 2, z, '#ff9a2e', null, 2); box(cx, y, z + 4, z + 4, null, GOLD, 8); say('霊', cx - z / 4, y, '#0b0a10', 16); say('雷', cx + z / 4, y, '#0b0a10', 16);
+            say('合体！', cx, h - 15, GOLD, 14);
           }
           break;
         }
@@ -161,6 +170,37 @@
         }
         case 'cover': { const a = this.hp, b = this.hp + SPECIALS.cover.add; rows((x, y, bw, v, i) => { const max = i ? b : a, full = (bw - 34) * (max / b); bar(x, y, full, i ? 0.4 + 0.6 * ease(((t % 2.6) - 0.5) / 0.4) : 0.4, '#2fd45f'); say(String(max), x + full + 6, y, i ? GOLD : TXT, 13, 'left'); }); break; }
         case 'night': { const add = SPECIALS.night.add, long = this.fever + add, c = (t * 4) % (long + 4); rows((x, y, bw, v, i) => { const len = i ? long : this.fever, left = Math.max(0, len - c); bar(x, y, (bw - 40) * (len / long), left / len, '#ff3d8b'); say(left ? `${Math.ceil(left)}秒` : '終わり', x + bw, y, left ? TXT : '#8f8899', 13, 'right'); }); break; }
+        case 'shelf': {
+          const c = t % 2.8, gap = Math.min(30, (w - 92) / now), z = gap - 6;
+          [['攻撃', 'atk'], ['ステータス', 'sts']].forEach(([name, kind], r) => {
+            const y = h * (0.28 + 0.44 * r), one = this.solo && !r;
+            say(name, 10, y, SUB, 12, 'left');
+            for (let i = 0; i < (one ? 1 : now); i++) {
+              const add = !one && i >= was, k = add ? ease((c - 0.5 - r * 0.2) / 0.25) : 1, zz = z * k * (add ? pop(c - 0.75 - r * 0.2) : 1);
+              if (k) box(82 + gap * i + z / 2, y, zz, zz, add ? '#453804' : '#1e1a26', add ? GOLD : '#8f8899', kind === 'sts' ? zz / 2 : 5);
+            }
+          });
+          break;
+        }
+        case 'solo': { // 4つが1つに集まり、Lvが上がり続ける
+          const c = t % 5, k = ease((c - 0.6) / 0.6), got = c > 1.2, lv = got ? 5 + Math.floor((c - 1.2) * 4) : 5, y = cy - 8, beat = got ? pop(((c - 1.2) * 4) % 1 / 4) : 1;
+          if (!got) [['雷', '#ff9a2e', -1.5], ['改', '#ff5fa2', -0.5], ['校', '#5aa9ff', 0.5], ['突', '#c084ff', 1.5]].forEach(([s, col, i]) => { if (i === 0.5) return; const x = cx + i * 46 * (1 - k) + 23 * k; box(x, y, 36, 36, col); say(s, x, y, '#0b0a10', 20); });
+          const x = cx + 23 * (got ? Math.max(0, 1 - (c - 1.2) * 5) : 1), z = (got ? Math.min(58, 38 + (lv - 5) * 1.6) : 36) * beat;
+          box(x, y, z, z, '#5aa9ff', got ? GOLD : null, 8); say('校', x, y, '#0b0a10', z * 0.56);
+          say(got ? `Lv${lv}${c > 4 ? '…まだ伸びる' : ''}` : '残した1つに集まる', cx, h - 14, got ? GOLD : SUB, got ? 15 : 12);
+          break;
+        }
+        case 'brawn': case 'vigor': {
+          const hpUp = id === 'brawn', rate = SPECIALS[id].add / 100, from = hpUp ? this.up.atk : this.up.hp, base = hpUp ? this.up.hp : this.atk, a = Math.round(from * rate * (this.n - 1)), add = Math.round(from * rate * this.n) - a;
+          const ATK = '#f4ff3a', HP = '#2fd45f', c1 = hpUp ? ATK : HP, c2 = hpUp ? HP : ATK, c = t % 3.2, k = ease((c - 0.7) / 0.6), x0 = 12, bw = w - 24, fmt = v => (hpUp ? `${100 + v}` : `${v}`);
+          const y1 = h * 0.34, y2 = h * 0.82, full = (hpUp ? 100 : 0) + base + a + add || 1, was2 = ((hpUp ? 100 : 0) + base + a) / full;
+          say(hpUp ? '物攻と魔攻の伸び' : '最大HPの伸び', x0, y1 - 18, SUB, 12, 'left'); say(`+${Math.round(from)}`, w - x0, y1 - 18, TXT, 13, 'right');
+          bar(x0, y1, bw, 1, c1, 11);
+          if (c > 0.7 && c < 1.5) for (let i = 0; i < 5; i++) { const q = Math.max(0, Math.min(1, (c - 0.7 - i * 0.05) / 0.45)); if (q > 0 && q < 1) { g.fillStyle = GOLD; g.beginPath(); g.arc(x0 + bw * (0.2 + i * 0.15) + (x0 + bw * was2 - x0 - bw * (0.2 + i * 0.15)) * q, y1 + (y2 - y1) * q, 3.5, 0, TAU); g.fill(); } }
+          say(hpUp ? '最大HP' : '物攻と魔攻', x0, y2 - 18, SUB, 12, 'left'); say(`${fmt(Math.round(base + a + add * k))}${k === 1 ? `（+${add}）` : ''}`, w - x0, y2 - 18, k === 1 ? GOLD : TXT, 13, 'right');
+          bar(x0, y2, bw, was2 + (1 - was2) * k, GOLD, 11); bar(x0, y2, bw * was2 || 1, 1, c2, 11);
+          break;
+        }
         case 'redpen': {
           const step = 0.9, c = t % 4.2, hits = Math.floor(c / step);
           [[w * 0.27, 'いま', 2 + was / 50], [w * 0.73, '取ると', 2 + now / 50]].forEach(([x, name, cut], i) => {
@@ -186,27 +226,35 @@
   };
   // 強化の種類ごとに、違いが見えやすい場面を選ぶ
   function passiveSpec(id, lv, w) {
-    const passives = lv ? { [id]: lv } : {};
+    const passives = lv ? { [id]: lv } : {}, level = w?.level || 12;
     if (['hp', 'regen', 'guard', 'dopa', 'xp'].includes(id)) return { gauge: id, lv };
-    if (id === 'haste') return { id: 'bolt', lv: Math.max(2, w?.weapons.bolt || 0), passives };
-    if (id === 'area') return { id: 'nova', lv: 1, passives };
-    return { id: 'shot', lv: 1, passives, dummy: true, full: id !== 'atk' };
+    if (id === 'swift' || id === 'crew') return { id: 'ram', lv: 1, passives, level };
+    if (id === 'bond') return { id: 'ram', lv: 1, passives, level, dummy: true };
+    if (id === 'haste') return { id: 'bolt', lv: Math.max(2, w?.weapons.bolt || 0), passives, level };
+    if (id === 'area') return { id: 'nova', lv: 1, passives, level };
+    if (id === 'atk') return { id: 'snipe', lv: 2, passives, level, dummy: true }; // 反映率の高い武器で、伸びを見せる
+    if (id === 'mag') return { id: 'laser', lv: 2, passives, level, dummy: true };
+    return { id: 'shot', lv: 3, passives, level, dummy: true, full: true };
   }
-  const shotWith = n => ({ id: 'shot', lv: 1, specials: n ? { color: n } : {}, dummy: true });
+  const shotWith = (n, w) => ({ id: 'shot', lv: 3, level: w?.level || 12, specials: n ? { color: n } : {}, dummy: true });
   const single = (W, H, spec) => el('span', 'pv', el('span', 'after', view(W, H, spec)));
   const pair = (W, H, a, b, la, lb) => el('span', 'pv', el('span', '', view(W, H, a), el('small', '', la)), el('span', 'after', view(W, H, b), el('small', '', lb)));
+
+  // 合体：別々に使っているときと、合体したあと
+  const unionPair = (id, half, height, fix, lv) => { const of = UNIONS[id].of; return pair(half, height, { id, of, lv, fix }, { id, of, lv, fix, union: true }, 'いま', '合体すると'); };
 
   // カード用。c: 選択肢、w: いまの World
   function forChoice(c, w, width = 254, height = 108) {
     const half = Math.floor((width - 6) / 2);
     if (c.type === 'passive') { const old = c.lv - (c.step || 1); return pair(half, height, passiveSpec(c.id, old, w), passiveSpec(c.id, c.lv, w), old ? `いま Lv${old}` : 'いま', `取ると Lv${c.lv}`); }
     if (c.type === 'weapon') {
-      const old = c.lv - (c.step || 1), hpFrom = WEAPONS[c.id].lv[c.lv - 1];
-      if (!old) return el('span', 'pv', el('span', 'after', view(width, height, { id: c.id, lv: c.lv }), el('small', '', 'こう攻撃する')));
-      return pair(half, height, { id: c.id, lv: old, hpFrom }, { id: c.id, lv: c.lv, hpFrom }, `いま Lv${old}`, `取ると Lv${c.lv}`);
+      const old = c.lv - (c.step || 1), evo = w.evolved[c.id], ref = { lv: c.lv, evo }, fix = w.st;
+      if (!old) return el('span', 'pv', el('span', 'after', view(width, height, { id: c.id, lv: c.lv, fix }), el('small', '', 'こう攻撃する')));
+      return pair(half, height, { id: c.id, lv: old, evo, ref, fix }, { id: c.id, lv: c.lv, evo, ref, fix }, `いま Lv${old}`, `取ると Lv${c.lv}`);
     }
-    if (c.type === 'evolve') { const hpFrom = { dmg: (WEAPONS[c.id].lv[4].dmg || WEAPONS[c.id].lv[4].dps) * 1.4 }; return pair(half, height, { id: c.id, lv: 5, hpFrom }, { id: c.id, lv: 5, evo: c.line, hpFrom }, 'いま Lv5', '進化すると'); }
-    if (c.type === 'special') return c.id === 'color' ? pair(half, height, shotWith(c.lv - 1), shotWith(c.lv), 'いま', '取ると') : single(width, height, { scene: c.id, n: c.lv, world: w });
+    if (c.type === 'evolve') { const lv = Math.max(MAX_LV, w.weapons[c.id] || 0), ref = { lv, k: 1.4 }, fix = w.st; return pair(half, height, { id: c.id, lv, ref, fix }, { id: c.id, lv, evo: c.line, ref, fix }, `いま Lv${lv}`, '進化すると'); }
+    if (c.type === 'union') return unionPair(c.id, half, height, w.st, Math.max(...UNIONS[c.id].of.map(id => w.weapons[id])));
+    if (c.type === 'special') return c.id === 'color' ? pair(half, height, shotWith(c.lv - 1, w), shotWith(c.lv, w), 'いま', '取ると') : single(width, height, { scene: c.id, n: c.lv, world: w });
     return null;
   }
   // 図鑑用。Lv1 と Lv5 を並べる
@@ -214,12 +262,13 @@
     const half = Math.floor((width - 6) / 2);
     if (SPECIALS[id]) return id === 'color' ? pair(half, height, shotWith(0), shotWith(1), 'なし', '取ると') : single(width, height, { scene: id, n: 1 });
     if (PASSIVES[id]) return pair(half, height, passiveSpec(id, 1), passiveSpec(id, 5), 'Lv1', 'Lv5');
-    const hpFrom = { dmg: (WEAPONS[id].lv[2].dmg || WEAPONS[id].lv[2].dps) };
-    return pair(half, height, { id, lv: 1, hpFrom }, { id, lv: 5, hpFrom }, 'Lv1', 'Lv5');
+    const ref = { lv: 3 }, fix = PLAIN;
+    return pair(half, height, { id, lv: 1, ref, fix }, { id, lv: 5, ref, fix }, 'Lv1', 'Lv5');
   }
+  const forUnion = (id, width, height = 130) => unionPair(id, Math.floor((width - 6) / 2), height, PLAIN, 3);
 
   Dopa.Preview = {
-    forChoice, forDex,
+    forChoice, forDex, forUnion,
     clear() { live = []; },
     tick(dt) { if (live.length && !live[0].cv.isConnected) live = live.filter(v => v.cv.isConnected); for (const v of live) v.tick(Math.min(dt, 1 / 30)); },
     get count() { return live.length; },

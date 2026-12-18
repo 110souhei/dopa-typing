@@ -2,15 +2,17 @@
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { ENEMIES, LINES } = Dopa;
+  const { ENEMIES, LINES, TYPES } = Dopa;
   const TAU = Math.PI * 2;
   const FONT = '"BIZ UDPGothic","Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif';
   const DISPLAY = `"Dopa Display",${FONT}`;
   const CELL = 46;
   const INK = '#0b0a10';
   // 弾や効果の色は、アイテムの系統の色にそろえる
-  const SPEED = LINES.speed.color, EXACT = LINES.exact.color, DEFEND = LINES.defend.color;
+  const SPEED = LINES.speed.color, EXACT = LINES.exact.color, DEFEND = LINES.defend.color, SUMMON = LINES.summon.color;
   const HP = '#2fd45f', XP = '#4b9bff';
+  const CRIT = { phys: '#ff5a36', magic: '#12e6d6', true: '#ffffff' }; // ダメージの数字は、種類ごとの色。クリティカルは濃く大きく
+  const HARD = 40; // この防御から、見た目で知らせる
 
   // コンボで蛍光マーカーの色が変わる
   const TIERS = [[300, 'rainbow'], [200, '#ff3d8b'], [120, '#ff9a2e'], [60, '#35d0ff'], [25, '#3dffa2'], [0, '#f4ff3a']];
@@ -115,7 +117,7 @@
     }
     enemySprite(e, frame, white) {
       const k = ENEMIES[e.kind];
-      return this.sprite(`e${e.kind}${e.glyph}${e.color}${frame}${white ? 'w' : ''}${e.r}`, e.r * 2 + 44, g => {
+      return this.sprite(`e${e.kind}${e.glyph}${e.color}${frame}${white ? 'w' : ''}${e.r}${e.ar >= HARD ? 'A' : ''}${e.mr >= HARD ? 'M' : ''}`, e.r * (e.ar >= HARD || e.mr >= HARD ? 2.9 : 2) + 44, g => {
         const r = e.r, c = white ? '#fff' : e.color;
         if (e.kind === 'shot') {
           g.shadowColor = c; g.shadowBlur = 14 * this.px;
@@ -129,6 +131,8 @@
         g.lineWidth = e.boss ? 5 : 2.6; g.strokeStyle = c; g.stroke();
         g.shadowBlur = 0;
         if (e.boss) { this.poly(g, r * 0.82, k.sides, 0); g.lineWidth = 1.5; g.globalAlpha = 0.6; g.stroke(); g.globalAlpha = 1; }
+        if (!white && e.ar >= HARD) { this.poly(g, r * 1.24, k.sides); g.lineWidth = e.boss ? 4 : 2.6; g.globalAlpha = 0.9; g.stroke(); g.globalAlpha = 1; } // 物防が高い：枠が二重
+        if (!white && e.mr >= HARD) { g.setLineDash([3, 4.5]); g.lineWidth = 2.6; g.strokeStyle = TYPES.magic.color; g.beginPath(); g.arc(0, 0, r * (e.ar >= HARD ? 1.4 : 1.2), 0, TAU); g.stroke(); g.setLineDash([]); g.strokeStyle = c; } // 魔防が高い：まわりに点線の輪
         // 文字化け：色ズレと横ずれ
         g.font = `700 ${r * (e.kind === 'swift' ? 1.05 : 1.2)}px ${e.boss ? DISPLAY : FONT}`;
         const dy = e.kind === 'swift' ? r * 0.14 : r * 0.06;
@@ -145,6 +149,37 @@
           g.putImageData(img, Math.round(3 * this.px), y);
         }
       });
+    }
+    // よみがえった敵：敵は「黒地に色の枠」、味方は「紫の塗りに白い枠」で見分ける
+    allySprite(a) {
+      return this.sprite(`a${a.of}${a.glyph}${a.r}`, a.r * 2 + 36, g => {
+        g.shadowColor = SUMMON; g.shadowBlur = 14 * this.px;
+        this.poly(g, a.r, ENEMIES[a.of].sides);
+        g.fillStyle = SUMMON; g.fill(); g.shadowBlur = 0;
+        g.lineWidth = a.r > 28 ? 4 : 2.4; g.strokeStyle = '#fff'; g.stroke();
+        g.font = `700 ${a.r * 1.15}px ${FONT}`; g.fillStyle = INK; g.fillText(a.glyph, 0, a.r * (a.of === 'swift' ? 0.16 : 0.06));
+      });
+    }
+    drawAllies(w, ui, t) {
+      const ram = this.sprite('ram', 56, g => { // 突撃ドローン：進む向きにとがった三角
+        g.shadowColor = SUMMON; g.shadowBlur = 13 * this.px;
+        g.beginPath(); g.moveTo(15, 0); g.lineTo(-10, -11); g.lineTo(-5, 0); g.lineTo(-10, 11); g.closePath();
+        g.fillStyle = SUMMON; g.fill(); g.shadowBlur = 0; g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+      });
+      for (const a of w.allies) {
+        const pop = Math.min(1, a.t / 0.25), fade = a.life < 2 ? 0.55 + 0.45 * Math.sin(t * 18) : 1, face = Math.atan2(a.vy, a.vx);
+        if (a.kind === 'ram') this.stamp(ram, a.x, a.y, a.cd > 0 ? face + Math.PI : face, pop); // 当たった直後は、はね返っても前を向いたまま
+        else if (a.kind === 'necro') this.stamp(this.allySprite(a), a.x, a.y, a.of === 'swift' ? face + Math.PI / 2 : Math.sin(t * 3 + a.seat) * 0.13, 0.5 + 0.5 * pop, fade);
+        else this.stamp(this.glyphSprite(a.glyph || '言', SUMMON, 24), a.x, a.y, Math.sin(t * 5 + a.seat) * 0.2, 0.5 + 0.5 * pop, fade);
+      }
+      if (!w.weapons.clone) return;
+      const key = ui.key === ' ' ? '␣' : (ui.key || '').toUpperCase(), p = this.press;
+      const s = this.sprite('clone' + key, 60, g => { // 影武者：自機と同じ形の、小さなキーキャップ
+        g.fillStyle = '#4a2f66'; g.beginPath(); g.roundRect(-16, -12, 32, 31, 7); g.fill();
+        g.shadowColor = SUMMON; g.shadowBlur = 12 * this.px; g.fillStyle = SUMMON; g.beginPath(); g.roundRect(-14, -16, 28, 27, 5); g.fill();
+        g.shadowBlur = 0; g.fillStyle = INK; g.font = `700 17px ${DISPLAY}`; g.fillText(key, 0, -2);
+      });
+      for (const [x, y] of w.clones()) this.stamp(s, x, y + p * 3);
     }
     glyphSprite(ch, color, size) {
       return this.sprite(`g${ch}${color}${size}`, size * 2.2, g => {
@@ -178,10 +213,10 @@
           if (a.kind === 'shot') break;
           const o = a.txt;
           if (o && o.t < 0.16 && !c) { o.sum += b; o.str = String(Math.round(o.sum)); o.size = Math.min(30, o.size + 1.5); } else {
-            a.txt = this.text(a.x + (Math.random() - 0.5) * a.r, a.y - a.r, String(Math.round(b)) + (c ? '!' : ''), c ? '#f4ff3a' : '#fff', c ? 24 : 16, c ? 0.7 : 0.5);
+            a.txt = this.text(a.x + (Math.random() - 0.5) * a.r, a.y - a.r, String(Math.round(b)) + (c ? '!' : ''), c ? CRIT[d] : TYPES[d]?.color || '#fff', c ? 24 : 16, c ? 0.7 : 0.5);
             a.txt.sum = b;
           }
-          if (c) this.burst(a.x, a.y, '#f4ff3a', 5);
+          if (c) this.burst(a.x, a.y, CRIT[d] || '#fff', 5);
           break;
         }
         case 'kill':
@@ -194,8 +229,12 @@
         case 'counter': this.ring(0, 0, a, DEFEND, 0.4, 14, 30); break;
         case 'snipe': for (const [x, y, r] of a) this.marks.push({ x, y, r: r + 16, t: 0, full: b }); this.quake(3); break;
         case 'bolt': this.bolts.push({ pts: a, t: 0 }); this.quake(2); break;
-        case 'laser': for (const ang of a) this.beams.push({ a: ang, w: b, t: 0 }); this.quake(5); break;
-        case 'boom': { const k = d === 'mine' ? DEFEND : EXACT; this.ring(a, b, c, k, 0.28, 6); this.burst(a, b, k, 8, 0.9); break; }
+        case 'laser': for (const ang of a) this.beams.push({ a: ang, w: b, t: 0, x: c || 0, y: d || 0, color: SPEED }); if (c === undefined) this.quake(5); break;
+        case 'redline': for (const ang of a) this.beams.push({ a: ang, w: b, t: 0, x: 0, y: 0, color: EXACT }); this.quake(4); break;
+        case 'wail': this.ring(a, b, c, EXACT, 0.36, 5, 12); break;
+        case 'raise': this.ring(a.x, a.y, 44, SUMMON, 0.4, 5, 8); this.burst(a.x, a.y, SUMMON, 6, 0.6); break;
+        case 'allyGone': this.burst(a.x, a.y, SUMMON, 4, 0.5); break;
+        case 'boom': { const k = d === 'mine' ? DEFEND : d === 'summon' ? SUMMON : EXACT; this.ring(a, b, c, k, 0.28, 6); this.burst(a, b, k, 8, 0.9); break; }
         case 'hurt': this.hurtT = 1; this.quake(11); this.burst(0, 0, '#ff5d3a', 18, 1.2); this.text(0, -50, '-' + a, '#ff5d3a', 30, 0.9); break;
         case 'heal': if (!b || a > 2) this.text(0, -56, '+' + Math.round(a), HP, 22, 0.8); break;
         case 'fever': this.flash = this.calm ? 0.2 : 0.75; this.quake(18); this.ring(0, 0, 760, '#fff', 0.7, 26); this.ring(0, 0, 620, '#ff3d8b', 0.9, 14); this.burst(0, 0, '#f4ff3a', 70, 2.6); break;
@@ -229,20 +268,22 @@
       if (!w) { this.drawFx(dt); return; }
 
       if (w.fever > 0) this.drawRays(t, Math.min(1, w.fever));
-      if (w.weapons.frost) {
-        const r = w.weapon('frost').r * w.s.area;
+      if (w.weapons.frost) for (const [x, y, r] of w.zones.length ? w.zones : [[0, 0, w.weapon('frost').r * w.s.area]]) {
         g.fillStyle = 'rgba(90,169,255,.09)'; g.strokeStyle = 'rgba(90,169,255,.6)'; g.lineWidth = 2;
         g.setLineDash([10, 9]); g.lineDashOffset = -t * 22;
-        g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); g.stroke(); g.setLineDash([]);
+        g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.stroke(); g.setLineDash([]);
       }
       for (const m of w.mines) this.drawMine(m);
       this.drawGems(w, t);
       for (const e of w.enemies) this.drawEnemy(w, e, t);
+      this.drawAllies(w, ui, t);
       this.drawTarget(w.target, color, t);
+      if (w.prey && !w.prey.dead) { const e = w.prey; g.strokeStyle = EXACT; g.lineWidth = 4; g.setLineDash([14, 8]); g.lineDashOffset = -t * 50; g.beginPath(); g.arc(e.x, e.y, e.r + 16, 0, TAU); g.stroke(); g.setLineDash([]); } // 朱入れ急襲の標的
+      if (w.links.length) this.drawLinks(w.links);
 
       g.globalCompositeOperation = 'lighter';
       for (const b of w.bullets) {
-        const c = b.src === 'sentry' ? DEFEND : b.crit ? '#ffffff' : w.main ? LINES[w.main].color : '#f4ff3a';
+        const c = b.src === 'sentry' ? DEFEND : b.src === 'clone' ? SUMMON : b.crit ? '#ffffff' : w.main ? LINES[w.main].color : '#f4ff3a';
         g.strokeStyle = c; g.globalAlpha = 0.5; g.lineWidth = b.main ? 5 : 3;
         const l = b.src === 'sentry' ? 18 : 40;
         g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.x - Math.cos(b.a) * l, b.y - Math.sin(b.a) * l); g.stroke();
@@ -264,6 +305,19 @@
       this.drawCore(w, ui, color, t);
       this.drawFx(dt);
       if (!this.mini) this.drawOverlay(w, t);
+    }
+    drawLinks(links) { // びりびりゾンビ：仲間どうしの間の電気
+      const g = this.g;
+      g.globalCompositeOperation = 'lighter';
+      for (const [lw, c, al] of [[9, SPEED, 0.35], [2.5, '#fff6d8', 0.95]]) {
+        g.strokeStyle = c; g.lineWidth = lw; g.globalAlpha = al; g.beginPath();
+        for (const [a, b] of links) {
+          g.moveTo(a.x, a.y);
+          for (let s = 1; s <= 5; s++) { const u = s / 5, j = s < 5 ? 11 : 0; g.lineTo(a.x + (b.x - a.x) * u + (Math.random() - 0.5) * j * 2, a.y + (b.y - a.y) * u + (Math.random() - 0.5) * j * 2); }
+        }
+        g.stroke();
+      }
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     }
     drawRays(t, k) {
       const g = this.g, n = 26;
@@ -371,9 +425,10 @@
         b.t += dt;
         const k = Math.min(1, b.t / 0.32), ww = b.w * (1 - k);
         g.globalAlpha = 1 - k * 0.5;
-        for (const [m, c] of [[1.5, 'rgba(255,154,46,.4)'], [0.8, SPEED], [0.35, '#fff']]) {
-          g.strokeStyle = c; g.lineWidth = Math.max(0.1, ww * m);
-          g.beginPath(); g.moveTo(Math.cos(b.a) * 34, Math.sin(b.a) * 34); g.lineTo(Math.cos(b.a) * 1300, Math.sin(b.a) * 1300); g.stroke();
+        const al = g.globalAlpha, from = b.x || b.y ? 16 : 34;
+        for (const [m, c, k2] of [[1.5, b.color, 0.4], [0.8, b.color, 1], [0.35, '#fff', 1]]) {
+          g.globalAlpha = al * k2; g.strokeStyle = c; g.lineWidth = Math.max(0.1, ww * m);
+          g.beginPath(); g.moveTo(b.x + Math.cos(b.a) * from, b.y + Math.sin(b.a) * from); g.lineTo(b.x + Math.cos(b.a) * 1300, b.y + Math.sin(b.a) * 1300); g.stroke();
         }
       }
       for (const b of this.bolts) {
