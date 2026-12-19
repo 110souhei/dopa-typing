@@ -189,6 +189,7 @@
     open();
   }
 
+  let boot = null; // 前に開いた一覧を読み終える約束。それより先に足すと、上書きしてしまう
   let loading = 0, undo = null; // undo は、消す前の { lib, text }
   async function load(listP) {
     const me = ++loading;
@@ -198,6 +199,7 @@
     let list = [], res = { items: [], skipped: [] };
     try {
       list = await listP;
+      await boot;
       res = await Files.read(list, (i, n, path) => { if (me === loading) status.textContent = `読み込んでいます… ${i + 1} / ${n}　${path}`; });
     } catch (e) { console.error(e); toast('読み込めませんでした'); }
     if (me !== loading) return;
@@ -231,7 +233,8 @@
   addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
   addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('drag'); if (onTitle()) load(Files.fromDrop(e.dataTransfer)); });
 
-  async function init() {
+  const init = () => (boot = restore());
+  async function restore() {
     box.value = store.text;
     lib = Shelf.upgrade(await keep.get('library'));
     if (lib) box.value = lib.files[lib.sel].text;
