@@ -7,8 +7,12 @@
   const fmt = n => Math.round(n).toLocaleString('ja-JP');
   const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
-  const KEY = 'dopa-typing';
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
+  // デバッグモード（URL に ?debug）。記録と設定は別に保存するので、ふだんの自己ベストや図鑑には影響しない
+  const DEV = Dopa.DEV = new URLSearchParams(location.search).has('debug');
+  if (!DEV && (location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); location.search = 'debug'; } });
+
+  const KEY = DEV ? 'dopa-typing-debug' : 'dopa-typing';
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || (DEV && localStorage.getItem('dopa-typing'))) || {}; } catch { return {}; } })();
   const store = {
     text: '', difficulty: 'auto', fixes: {}, best: {},
     dex: {}, // 図鑑：{ 項目ID: { n: 手に入れた回数, lv: 最高Lv } }

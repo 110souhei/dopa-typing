@@ -235,5 +235,7 @@
 <script src="js/jams.js"></script>
 <script src="js/main.js"></script>
 <script src="js/party.js"></script>
+<!-- デバッグモードは、URL に ?debug を付けたときだけ読み込む -->
+<script>if (Dopa.DEV) Dopa.Text.injectScript('js/snapshot.js').then(() => Dopa.Text.injectScript('js/debug.js'));</script>
 </body>
 </html>

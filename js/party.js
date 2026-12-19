@@ -228,7 +228,7 @@
 
   // ================= ロビー =================
   function openLobby() { Game.lobby(); drawLobby(); }
-  const link = () => `${location.origin}${location.pathname}#room=${room.code}`;
+  const link = () => `${location.origin}${location.pathname}${Dopa.DEV ? '?debug' : ''}#room=${room.code}`;
   function drawLobby() {
     const r = room;
     $('#vs-out').hidden = !!r; $('#vs-in').hidden = !r;
@@ -311,17 +311,17 @@
   // 部屋の時計は、画面の描きかえとは別に進める。画面が裏に回っても、親のまとめ役と自分のゲームは止まらない
   let last = performance.now();
   setInterval(() => {
-    const now = performance.now(), dt = Math.min(3, (now - last) / 1000);
+    const now = performance.now(), dt = Math.min(3, (now - last) / 1000) * Dopa.debug.rate;
     last = now;
     if (document.hidden && match && !match.over) { match.tick(dt); Game.advance(dt); }
     room?.tick(dt);
   }, 100);
-  addEventListener('beforeunload', e => { if (match && !match.over) e.preventDefault(); });
+  addEventListener('beforeunload', e => { if (match && !match.over && !Dopa.DEV) e.preventDefault(); });
   addEventListener('pagehide', () => room?.leave());
 
   // 招待リンクから来たら、コードを入れておく
   const invited = location.hash.match(/room=([A-Za-z0-9]{5})/);
   if (invited) { $('#vs-join-code').value = invited[1].toUpperCase(); openLobby(); $('#vs-name').focus(); }
 
-  Dopa.Party = { openMenu, get room() { return room; }, get match() { return match; } };
+  Dopa.Party = { openMenu, alone, go, leave, get room() { return room; }, get match() { return match; } };
 })();

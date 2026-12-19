@@ -692,13 +692,18 @@
       const a = this.rng() * TAU; // まとめて届いたものは、同じ方向から来る
       for (const [kind, big] of list) if (this.inbox.length < VS.cap) this.inbox.push({ from, color, kind, big, a });
     }
+    // 大きくて硬い個体にする
+    enlarge(e) {
+      const k = ENEMIES[e.kind];
+      if (!e.big) Object.assign(e, { big: true, r: Math.round(k.r * 1.45), hp: k.hp * this.hpScale * 3.2, max: k.hp * this.hpScale * 3.2, max0: k.hp * 3.2, dmg: Math.round(k.dmg * 1.5), xp: k.xp * 4 });
+    }
     receive(dt) {
       if (!this.inbox.length || (this.inT -= dt) > 0 || this.enemies.length >= VS.cap) return;
       this.inT = 0.09;
       const m = this.inbox.shift(), a = m.a + (this.rng() - 0.5) * 0.6, k = ENEMIES[m.kind];
       if (!k?.xp) return;
       const e = this.spawn(m.kind, Math.cos(a) * SPAWN_R, Math.sin(a) * SPAWN_R, { from: m.from, color: m.color });
-      if (m.big && !e.big) { e.big = true; e.r = Math.round(k.r * 1.45); e.hp = e.max = k.hp * this.hpScale * 3.2; e.max0 = k.hp * 3.2; e.dmg = Math.round(k.dmg * 1.5); e.xp = k.xp * 4; }
+      if (m.big) this.enlarge(e);
       this.emit('arrive', e);
     }
     // やられた：画面の敵を消して、デスタイマーが終わるのを待つ

@@ -5,6 +5,8 @@
   const { $, $$, el, fmt, mmss, store, save, toast, pulse } = Dopa.UI;
 
   const R = new Renderer($('#cv'));
+  // デバッグモード（debug.js）と動作確認から使う入口。rate は時間の進む速さ、nudge は止めたまま進めるコマ数、awake は裏に回っても止めない、inset は右側のパネルの幅
+  const D = Dopa.debug = { rate: 1, nudge: 0, awake: false, inset: 0, get world() { return world; }, get matcher() { return matcher; }, get screen() { return screen; }, get cursor() { return cursor; } };
   let screen = 'title', world = null, stream = null, matcher = null;
   let cursor = 0, phraseMiss = false, phraseKeys = 0, started = false;
   let timeScale = 1, rampT = 0, slowT = 0, missMap = {}, swallowN = false;
@@ -268,7 +270,7 @@
     notice = vs?.takeSign() || notice;
     if (notice) { banner(...notice); notice = null; }
   }
-  addEventListener('blur', () => { if (!vs && screen === 'play' && started) pause(); });
+  addEventListener('blur', () => { if (!vs && !D.awake && screen === 'play' && started) pause(); });
   document.addEventListener('visibilitychange', () => { if (!vs && document.hidden && screen === 'play' && started) pause(); });
   $('#resume').onclick = resume;
   $('#restart').onclick = () => startGame();
@@ -305,9 +307,9 @@
   let offer = [], shown = [], focused = 0, leaving = false; // shown は見せるカード。夢見がちのときだけ offer と違う
   // レベルアップと宝箱で共通：選択肢をカードにして並べる。枚数が増えたら幅を詰める
   function dealCards(sel, list, pick) {
-    const n = list.length, box = $(`${sel} .cards`), wd = Math.max(200, Math.min(innerWidth <= 900 ? 250 : 290, Math.floor((innerWidth - 64 - 14 * (n - 1)) / n)));
+    const n = list.length, box = $(`${sel} .cards`), room = innerWidth - D.inset, wd = Math.max(200, Math.min(innerWidth <= 900 ? 250 : 290, Math.floor((room - 64 - 14 * (n - 1)) / n)));
     Preview.clear();
-    box.classList.toggle('many', n > 3); box.classList.toggle('oneline', n * wd + 14 * (n - 1) <= innerWidth - 48); box.style.setProperty('--cw', `${wd}px`);
+    box.classList.toggle('many', n > 3); box.classList.toggle('oneline', n * wd + 14 * (n - 1) <= room - 48); box.style.setProperty('--cw', `${wd}px`);
     box.replaceChildren(...list.map((c, i) => {
       const b = Items.card(c, i, world, wd);
       b.onclick = () => { if (!isLocked()) pick(i); };
@@ -575,21 +577,21 @@
   const STEP = 1 / 60;
   let acc = 0, prev = performance.now();
   function frame(now) {
-    const real = Math.min(0.05, (now - prev) / 1000);
+    const real = Math.min(0.05, (now - prev) / 1000), game = real * D.rate;
     prev = now;
     Preview.tick(real);
-    if (vs && world) vs.tick(real);
+    if (vs && world) vs.tick(game);
     if ((screen === 'play' || live()) && world) {
       if (started) {
         if (vs) { rampT = slowT = 0; timeScale = 1; } // 対戦では、全員の時間を同じ速さで進める
         if (rampT > 0) { rampT -= real; timeScale = Math.min(1, timeScale + real * 1.4); if (rampT <= 0) timeScale = 1; }
         let sp = timeScale;
         if (slowT > 0) { slowT -= real; sp *= 0.25; }
-        acc += real * sp;
+        acc += game * sp + STEP * D.nudge; D.nudge = 0;
         while (acc >= STEP) { acc -= STEP; world.step(STEP); }
         Audio.mood(Math.min(1, 0.15 + world.combo / 160 + (world.boss ? 0.25 : 0)), world.fever > 0);
       }
-      if (world) { R.draw(world, real, { key: matcher.nextKey }); vs?.paint(); drawHud(); }
+      if (world) { R.draw(world, Math.min(0.05, game), { key: matcher.nextKey }); vs?.paint(); drawHud(); }
     } else if (world && !/^(title|versus)$/.test(screen)) {
       R.draw(world, /^(result|standing)$/.test(screen) ? real * 0.3 : 0, { key: matcher.nextKey });
     } else R.draw(null, real, {});
@@ -612,7 +614,5 @@
     // 画面が裏にあるあいだ、描かずに時間だけ進める
     advance(dt) { if (!started || !world) return; for (let t = 0; t < dt; t += STEP) world.step(STEP); },
   };
-
-  // 動作確認用
-  Dopa.debug = { get world() { return world; }, get matcher() { return matcher; }, get screen() { return screen; }, type, openPending };
+  Object.assign(D, { type, openPending, begin, seek: i => setPhrase(i, true) });
 })();

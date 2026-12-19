@@ -1,0 +1,62 @@
+/* デバッグモードのパネル。ゲームの見た目（朱罫とマーカー）にそろえた、右側の作業台。幅は js/debug.js の WIDTH と同じ */
+#dbg { position: fixed; inset: 0 0 0 auto; width: 388px; z-index: 60; display: flex; flex-direction: column; background: #14111a; border-left: 3px solid var(--rule); font-size: 14px; line-height: 1.5; }
+#dbg header { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px; }
+#dbg h2 { margin: 0; font: 400 20px/1.2 var(--display); color: var(--yellow); }
+#dbg .stat { margin: 0; flex: 1; white-space: pre-line; font-size: 12px; line-height: 1.35; color: var(--dim); font-variant-numeric: tabular-nums; }
+#dbg button { padding: 5px 10px 6px; font-size: 14px; font-weight: 700; line-height: 1.35; white-space: nowrap; background: var(--card2); border-radius: 5px; }
+#dbg button:hover { background: #332c40; }
+#dbg button.on { background: var(--yellow); color: var(--ink); }
+#dbg button.main { padding: 8px 20px 9px; background: var(--pink); color: var(--ink); }
+#dbg button.main:hover { filter: brightness(1.1); }
+#dbg :focus-visible { outline-width: 2px; outline-offset: 1px; }
+#dbg .sw::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; border: 2px solid currentColor; opacity: .55; }
+#dbg .sw.on::before { background: currentColor; opacity: 1; }
+
+#dbg .tools { display: flex; gap: 4px; padding: 0 14px 5px; }
+#dbg .tools button { flex: 1 1 auto; padding-inline: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#dbg nav { display: flex; margin-top: 6px; padding: 0 14px; border-bottom: 1px solid var(--rule); }
+#dbg nav button { flex: 1 1 auto; padding: 7px 4px 8px; background: none; border-radius: 5px 5px 0 0; color: var(--dim); }
+#dbg nav button:hover { color: var(--text); }
+#dbg nav button.on { background: var(--rule); color: var(--ink); }
+
+#dbg .body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 18px; scrollbar-width: thin; }
+#dbg section { padding-top: 12px; }
+#dbg h3 { margin: 0 0 6px; font-size: 13px; color: var(--dim); }
+#dbg .body p { margin: 6px 0 0; color: var(--dim); font-size: 13px; }
+#dbg .row { justify-content: flex-start; gap: 5px; margin-bottom: 5px; }
+#dbg .slide { display: grid; grid-template-columns: 3em 1fr 5.6em; align-items: center; gap: 8px; }
+#dbg .slide input { width: 100%; accent-color: var(--yellow); }
+#dbg output { text-align: right; font-variant-numeric: tabular-nums; }
+
+#dbg .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#dbg .tile { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; font-weight: 400; text-align: left; }
+#dbg .tile .cap { width: 24px; height: 24px; font-size: 14px; opacity: .6; }
+#dbg .tile > span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: #cfc9d8; }
+#dbg .tile > i { font: 700 13px/1 var(--sans); }
+#dbg .tile.on { background: #35303f; color: var(--yellow); box-shadow: inset 3px 0 0 var(--yellow); }
+#dbg .tile.next { background: #3a1c2c; color: #ff8fbb; box-shadow: inset 3px 0 0 var(--pink); }
+#dbg .tile:is(.on, .next) > span:nth-child(2) { color: var(--text); }
+#dbg .tile:is(.on, .next) .cap { opacity: 1; }
+
+#dbg .dps > div { position: relative; display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px 4px; margin-bottom: 3px; background: #1b1722; border-radius: 4px; overflow: hidden; }
+#dbg .dps i { position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--c); opacity: .3; }
+#dbg .dps :is(span, b) { position: relative; font-variant-numeric: tabular-nums; }
+
+#dbg textarea { display: block; width: 100%; margin-bottom: 5px; padding: 7px 9px; font-size: 14px; line-height: 1.5; resize: vertical; background: #0d0b12; border: 1px solid #4a4357; border-radius: 5px; }
+#dbg textarea::placeholder { color: #8a8396; }
+#dbg textarea.code { font-family: var(--mono); font-size: 12px; }
+#dbg .slot { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 6px; margin-bottom: 5px; }
+#dbg .slot small { padding-left: 6px; font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dbg pre { margin: 0; padding: 8px 10px; max-height: 180px; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); background: #0d0b12; border-radius: 5px; user-select: text; }
+#dbg pre.bad { color: #ff9d8a; }
+#dbg footer { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 7px 14px 8px; border-top: 1px solid #2d2738; font-size: 12px; color: var(--dim); }
+#dbg footer kbd { min-width: 0; padding: 0 .4em; margin-right: 4px; font-size: 11px; background: #453d53; color: var(--text); box-shadow: none; }
+
+#dbg-tab { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 60; padding: 14px 7px; writing-mode: vertical-rl; font-size: 13px; font-weight: 700; color: var(--ink); background: var(--rule); border-radius: 7px 0 0 7px; }
+#dbg-tab:hover { filter: brightness(1.12); }
+#dbg-tab.bad { background: #ff4d4d; }
+
+/* 開いているあいだは、ゲーム全体をパネルの左に収める。transform を付けると、中の fixed は画面ではなく body を基準に並ぶ */
+.dbg-open body { width: calc(100% - 388px); transform: translateZ(0); }
+.dbg-open #boss { width: min(500px, 100vw - 1058px); }
+.dbg-open #boss-tip { font-size: 14px; white-space: nowrap; }

@@ -39,7 +39,7 @@
     }
     resize() {
       const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-      const w = this.mini?.w ?? innerWidth, h = this.mini?.h ?? innerHeight;
+      const w = this.mini?.w ?? innerWidth - (Dopa.debug?.inset || 0), h = this.mini?.h ?? innerHeight;
       this.w = w; this.h = h; this.dpr = dpr;
       this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr);
       this.S = this.mini?.scale ?? Math.min(w / 1240, h / 860);
@@ -309,6 +309,7 @@
       }
       this.drawCore(w, ui, color, t);
       this.drawFx(dt);
+      this.probe?.(g, w); // デバッグモードの当たり判定
       if (!this.mini) this.drawOverlay(w, t);
     }
     drawLinks(links) { // びりびりゾンビ：仲間どうしの間の電気
