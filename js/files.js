@@ -123,7 +123,10 @@
       },
     };
   }
-  const natural = (a, b) => a.localeCompare(b, 'ja', { numeric: true });
+  // 名前の順。数字は大きさで並べる（2 → 10、二章 → 三章 → 十章、上巻 → 中巻 → 下巻）
+  const kanjiNumber = s => { let n = 0, d = 0; for (const c of s) { const unit = { 十: 10, 百: 100, 千: 1000 }[c]; if (unit) { n += (d || 1) * unit; d = 0; } else d = d * 10 + '〇一二三四五六七八九'.indexOf(c); } return n + d; };
+  const sortKey = s => s.replace(/[〇一二三四五六七八九十百千]+/g, kanjiNumber).replace(/[上中下](?=[巻編篇部.．）)]|$)/g, c => '上中下'.indexOf(c) + 1);
+  const natural = (a, b) => sortKey(a).localeCompare(sortKey(b), 'ja', { numeric: true }) || a.localeCompare(b, 'ja');
   async function fromZip(bytes) {
     const zip = openZip(bytes), has = n => zip.names.includes(n);
     if (has('word/document.xml')) return fromOfficeXml(parseXml(await zip.text('word/document.xml')).documentElement);
@@ -309,5 +312,5 @@
     return out;
   }
 
-  Dopa.Files = { read, fromInput, fromDrop, decode, fromRtf, unwrap };
+  Dopa.Files = { natural, read, fromInput, fromDrop, decode, fromRtf, unwrap };
 })();

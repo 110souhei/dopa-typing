@@ -185,7 +185,7 @@
     });
     noise(sec, { g: 0.025, f: 6200, to: 5200, q: 0.5, bus });
   }
-  const hush = () => { for (const b of holy) b.disconnect(); holy = []; };
+  const hush = () => { if (holy.length) duckT = 0; for (const b of holy) b.disconnect(); holy = []; };
 
   Dopa.Audio = {
     init, setVolume, sfx, tiger, hush,

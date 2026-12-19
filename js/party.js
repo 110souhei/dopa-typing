@@ -33,14 +33,14 @@
   class Match {
     constructor(m) {
       this.rule = m.rule; this.stream = new Shared(m.items, m.rule.looping); this.total = m.min * 60;
-      this.parrot = new Parrot(); this.perch = new Perch($('#parrot')); this.jams = new Jams({ keys: () => this.world?.stats.keys || 0, giveUp: () => { openMenu(); armGiveUp(); } });
-      Object.assign(this, { batch: {}, flushT: 0, talkT: 7, count: 3.6, beat: 4, kos: 0, dreaming: false, sign: null, over: false });
+      this.parrot = new Parrot(); this.perch = new Perch($('#parrot')); this.jams = new Jams({ keys: () => this.world?.stats.keys || 0 }); this.rivals = room.players.length - 1;
+      Object.assign(this, { batch: {}, flushT: 0, talkT: 7, count: 3.6, beat: 4, kos: 0, signs: [], over: false });
       $('#rivals').replaceChildren(...room.players.filter(p => p.id !== room.me).map(p => { const n = el('span', '', face(p), p.name); n.dataset.id = p.id; return n; }));
       $('#down').hidden = $('#hold').hidden = true; $('#parrot').hidden = false;
     }
     get world() { return Game.world; }
     get left() { return room?.left ?? 0; }
-    end() { this.over = true; this.jams.clear(); Game.R.backdrop = null; Audio.hush(); for (const id of ['#down', '#parrot', '#hold']) $(id).hidden = true; }
+    end() { this.over = true; this.jams.clear(); for (const id of ['#down', '#parrot', '#hold']) $(id).hidden = true; }
 
     // ---- 毎フレーム（画面が裏にあるあいだは、1秒に1回ほど） ----
     tick(dt) {
@@ -54,13 +54,13 @@
       }
       elapsed = Math.max(1, this.total - this.left);
       if ((this.flushT += dt) > 0.25) { this.flushT = 0; for (const to in this.batch) room.send(to, { t: 'foes', list: this.batch[to].slice(0, 60) }); this.batch = {}; }
-      if ((this.talkT -= dt) <= 0) { this.talkT = this.jams.wild ? 2.3 + Math.random() : 5.5 + Math.random() * 4; this.speak(); }
+      if ((this.talkT -= dt) <= 0) { this.talkT = this.jams.wild ? 1.9 + Math.random() * 0.8 : 5.5 + Math.random() * 4; this.speak(); }
       const s = Math.ceil(this.left);
       if (s !== this.sec) { this.sec = s; if (s === 60) this.tell('のこり1分！ あと1分！', false); if (s <= 10 && s > 0) Audio.sfx.count(false); }
       this.jams.tick(dt, Game.R); this.perch.wild = this.jams.wild; this.perch.tick(dt);
       this.drawDown(); this.drawHold();
     }
-    speak() { const r = this.parrot.say(room.players, room.me, this.jams.wild); this.perch.say(r.text, this.jams.wild ? 2.2 : 4.4); }
+    speak() { const r = this.parrot.say(room.players, room.me, this.jams.wild); this.perch.say(r.text, this.jams.wild ? 1.9 : 4.4); }
     // 大事な知らせ。しばらくは、ほかの話をしない
     tell(text, glee = true) { this.talkT = Math.max(this.talkT, 4.5); this.perch.say(text, 4.2, glee); }
     paint() { if (!this.over) this.jams.paint(Game.R); }
@@ -96,11 +96,11 @@
           break;
         }
         case 'jam': this.cast(a); break;
-        case 'gain': if (a.type !== 'jam' && (a.id !== 'shot' || a.lv > 1)) room.send(null, { t: 'got', name: Items.describe(a, w).name }); break;
+        case 'gain': if (a.id !== 'shot' || a.lv > 1) room.send(null, { t: 'got', name: Items.describe(a, w).name }); if (JAMS[a.jam]?.self) this.signs.push([JAMS[a.jam].name, '次に届く妨害を、はね返す']); break;
         case 'down': {
           const by = room.get(a);
           room.send(null, { t: 'ko', by: by?.id ?? null, kos: this.kos });
-          this.jams.clear(); this.dreaming = false; Audio.hush();
+          this.jams.clear();
           $('#down p').replaceChildren(...(by ? [face(by), `${by.name}にやられた`] : ['文字化けにやられた']));
           this.tell(by ? `キミ、${by.name}にやられちゃった！` : 'キミ、やられちゃった！', false);
           break;
@@ -112,9 +112,13 @@
       if (!J.all && !p) { toast('いまは、届く相手がいませんでした'); return; }
       room.send(to, { t: 'jam', id, spd: w.spd, clean: w.clean });
       Audio.sfx.jam();
-      this.sign = [`${J.name}！`, J.all ? '全員に仕掛けた' : `${p.name}に仕掛けた`, 'jam'];
+      this.signs.push([J.name, J.all ? '全員に仕掛けた' : `${p.name}に仕掛けた`]);
     }
-    takeSign() { const s = this.sign; this.sign = null; return s; }
+    // 続けて取ったぶんは、まとめて知らせる
+    takeSign() {
+      const s = this.signs; this.signs = [];
+      return !s.length ? null : s.length === 1 ? [`${s[0][0]}！`, s[0][1], 'jam'] : [`妨害${s.length}連発！`, s.map(x => x[0]).join('、'), 'jam'];
+    }
 
     // ---- ほかの人から届いたこと ----
     event(from, m) {
@@ -136,7 +140,7 @@
     hitBy(from, p, m) {
       const w = this.world, J = JAMS[m.id];
       if (w.state !== 'run' || J.self) return; // やられて待っているあいだは、何も届かない
-      const k = m.k || (m.id === 'drunk' ? Versus.drunkPower(m.spd, w.spd) : m.id === 'dark' ? Versus.darkPower(m.clean) : 1);
+      const k = m.k || Versus.jamPower(m.id, m, w.spd);
       if (w.mirrors > 0) {
         w.mirrors--; Game.redraw();
         room.send(from, { t: 'jam', id: m.id, spd: m.spd, clean: m.clean, k });
@@ -145,19 +149,12 @@
         return;
       }
       Audio.sfx.jam();
-      if (m.id === 'dream') this.dreaming = true; else this.jams.add(m.id, k);
+      this.jams.add(m.id, k);
       if (m.id === 'lies') this.talkT = 1.4;
       document.documentElement.style.setProperty('--rival', color(p));
       Game.banner(J.name, m.k ? `${p.name}に、はね返された！` : `${p.name}の妨害`, 'rival');
     }
-    // 夢見がち：カードの表示を、ときどき別のカードにすりかえる。かかっていなければ null
-    dream(offer) {
-      if (!this.dreaming) return null;
-      this.dreaming = false;
-      const lies = this.world.deck(12).filter(c => !offer.some(o => o.id === c.id)), swap = offer.map(() => Math.random() < 0.6);
-      swap[(Math.random() * swap.length) | 0] = true; // 1枚は必ずうそ
-      return offer.map((c, i) => (swap[i] && lies.length ? lies.pop() : c));
-    }
+    dream(offer) { return this.jams.dream(offer, this.world); }
     // 部屋に伝える、いまの自分
     report() {
       const w = this.world, s = w.stats;
@@ -257,7 +254,7 @@
     if (!room?.host || busy) return;
     busy = true; $('#vs-go').classList.add('busy');
     try {
-      const st = room.opts.own ? await Source.prepare() : new Source.Stream(null, { punct: store.opts.punct });
+      const st = room.opts.own ? await Source.prepare('top') : new Source.Stream(null, { punct: store.opts.punct });
       if (st && room) room.start(cut(st), { caseSensitive: store.opts.caseSensitive, looping: st.looping });
     } finally { busy = false; $('#vs-go').classList.remove('busy'); }
   }

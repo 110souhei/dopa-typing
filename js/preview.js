@@ -235,10 +235,19 @@
           s.forEach((c, i) => { g.save(); g.translate(cx + (i - (s.length - 1) / 2) * 24 + Math.sin(t * 2 + i) * 6 * k, cy + Math.sin(t * 3 + i * 0.8) * 20 * k); g.rotate(Math.sin(t * 2.2 + i) * 0.4 * k); say(c, 0, 0, i % 3 ? TXT : '#ffb0c8', 22); g.restore(); });
           break;
         }
-        case 'dark': {
-          for (let i = 0; i < 9; i++) foe(cx + Math.cos(i * 2.4) * (40 + i * 9), cy + Math.sin(i * 2.4) * 36, 8);
-          key(cx, cy, 24, YEL, 'K');
-          const r = 120 - 88 * ease((t % 3.4) / 1.2) * (t % 3.4 > 2.9 ? 1 - ease((t % 3.4 - 2.9) / 0.5) : 1), v = g.createRadialGradient(cx, cy, r * 0.4, cx, cy, r); v.addColorStop(0, 'rgba(3,2,6,0)'); v.addColorStop(1, 'rgba(3,2,6,.97)'); g.fillStyle = v; g.fillRect(0, 0, w, h);
+        case 'dark': { // 次に打つ文字だけが、墨にまぎれる
+          const c = t % 3.4, k = ease(c / 0.8) * (c > 2.8 ? 1 - ease((c - 2.8) / 0.5) : 1), s = [...'次の文字は'];
+          s.forEach((x, i) => { g.globalAlpha = i === 0 ? 1 : 1 - 0.72 * k; say(x, cx + (i - 2) * 32, cy - 14, i === 0 ? '#8d9411' : TXT, 27); });
+          g.globalAlpha = 1; key(cx, cy + 25, 27, YEL); g.globalAlpha = 1 - 0.85 * k; say('N', cx, cy + 25, INK, 17); g.globalAlpha = 1;
+          [[10, 34, 17], [44, 26, 14], [-16, 24, 12]].forEach(([x, a, b], i) => { g.globalAlpha = 0.78 * k; g.fillStyle = '#050408'; g.beginPath(); g.ellipse(cx + x + Math.sin(t * 1.3 + i) * 9, cy - 13 + Math.cos(t + i) * 4, a, b, 0.2 * i, 0, TAU); g.fill(); }); g.globalAlpha = 1;
+          break;
+        }
+        case 'flip': case 'turn': { // 同じ場面が、左右（または上下左右）にひっくり返る
+          const c = t % 3.6, k = ease((c - 0.9) / 0.5) * (c > 3 ? 1 - ease((c - 3) / 0.5) : 1);
+          g.save(); g.translate(cx, cy); if (id === 'flip') g.scale(Math.cos(k * Math.PI) || 0.01, 1); else g.rotate(k * Math.PI);
+          key(-58, 0, 26, YEL, 'K'); say('打てない', 22, -10, TXT, 25); say('utenai', 22, 16, '#a19bab', 15); foe(88, -24, 9); foe(-96, 22, 9);
+          g.restore();
+          if (id === 'flip') { g.strokeStyle = RED; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(cx, 6); g.lineTo(cx, h - 6); g.stroke(); g.setLineDash([]); } else { g.fillStyle = RED; g.beginPath(); g.arc(cx, cy, 4, 0, TAU); g.fill(); }
           break;
         }
         case 'dream': { // めくると、別のカード
@@ -334,7 +343,7 @@
     }
     if (c.type === 'evolve') { const lv = Math.max(MAX_LV, w.weapons[c.id] || 0), ref = { lv, k: 1.4 }, fix = w.st; return pair(half, height, { id: c.id, lv, ref, fix }, { id: c.id, lv, evo: c.line, ref, fix }, `いま Lv${lv}`, '進化すると'); }
     if (c.type === 'union') return unionPair(c.id, half, height, w.st, Math.max(...UNIONS[c.id].of.map(id => w.weapons[id])));
-    if (c.type === 'jam' || c.type === 'mood' || SPECIALS[c.id]?.vs) return single(width, height, { skit: c.id });
+    if (c.type === 'mood' || SPECIALS[c.id]?.vs) return single(width, height, { skit: c.id });
     if (c.type === 'special') return c.id === 'color' ? pair(half, height, shotWith(c.lv - 1, w), shotWith(c.lv, w), 'いま', '取ると') : single(width, height, { scene: c.id, n: c.lv, world: w });
     return null;
   }

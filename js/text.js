@@ -267,8 +267,11 @@
     };
   }
 
+  // 空白・改行・ルビを除いた文字だけの並び。打ち方の設定が変わっても、文章の同じ場所は同じ字数目になる
+  const bare = text => normalize(text).replace(RUBY, (_, a, b, c) => a || c).replace(/\s/g, '');
+
   // ルビ付きの部分を除いて、まだ読みの分からない漢字があるか
   const needsReader = text => hasKanji(normalize(text).replace(RUBY, ''));
 
-  Dopa.Text = { build, normalize, needsReader, loadReader, alignReading, toHira, hasKanji, injectScript, fromBase64 };
+  Dopa.Text = { build, normalize, bare, needsReader, loadReader, alignReading, toHira, hasKanji, injectScript, fromBase64 };
 })();

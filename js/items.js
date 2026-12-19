@@ -66,10 +66,6 @@
       const d = SPECIALS[c.id];
       return { kind: 'sp', line: c.line, color: GOLD, icon: d.icon, name: d.name, desc: d.desc, stack: c.lv, rows: [specialRow(c.id, c.lv, w), ...(c.id === 'hide' || c.id === 'lure' ? [['狙われやすさ', times(aim(w)), times(aim(w) * (c.id === 'lure' ? 1.8 : 1 / 1.8))]] : [])] };
     }
-    if (c.type === 'jam') {
-      const d = JAMS[c.id];
-      return { kind: 'jam', color: RED, icon: d.icon, name: d.name, desc: d.desc, aim: d.self ? '自分を守る' : d.all ? '相手全員に' : '相手1人に', rows: d.sec ? [['続く時間', '', `${d.sec}秒`]] : d.self && w ? [['持っている数', w.mirrors ? `${w.mirrors}つ` : '', `${w.mirrors + 1}つ`]] : [] };
-    }
     if (c.type === 'mood') {
       const d = MOODS[c.id], n = w?.heat || 0, was = heatRows(n), now = heatRows(n + d.step);
       return { kind: 'mood', color: COMMON.color, icon: d.icon, name: d.name, desc: d.desc, aim: `勢い ${n} → ${n + d.step}`, rows: now.map((r, i) => [r[0], n ? was[i][1].replace('%', '') : '', r[1]]) };
@@ -118,6 +114,8 @@
     const s = at === undefined ? `${line(c.line).name} ランクIV 達成中` : pt + add >= at ? `${line(c.line).name}がランク${RANK_NAME[r + 1]}に上がる！` : `${line(c.line).name} ${pt} → ${pt + add}（ランク${RANK_NAME[r + 1]}まであと${at - pt}）`;
     return el('span', 'prog' + (pt + add >= at ? ' up' : ''), s);
   }
+  // カードに付いてくる、おまけの妨害
+  const omake = id => el('span', 'omake', cap('jam', RED, JAMS[id].icon), el('span', '', el('small', '', 'おまけ'), el('b', '', JAMS[id].name), el('small', 'note', JAMS[id].note)));
   function card(c, i, w, width = 290) {
     const d = describe(c, w);
     const b = tint(el('button', `card ${d.kind}${d.evolve ? ' evolve' : ''}${d.evo ? ' evolved' : ''}${c.step === 2 ? ' lucky' : ''}${d.old ? ' have-it' : ''}`), d.color);
@@ -125,12 +123,12 @@
     const rows = d.rows.length && el('span', 'rows', ...d.rows.map(([k, a, z]) => el('span', '', `${k} `, a ? el('s', '', a) : null, a ? ' → ' : null, el('b', '', z))));
     const icon = d.union ? pairCap(d.union) : cap(d.kind, d.color, d.icon), tag = d.union ? '1枠にまとまる' : d.evolve ? `${d.from} が進化` : d.lv === 1 ? '新しく取る' : d.lv ? `Lv${d.old} → Lv${d.lv}` : d.stack > 1 ? `${d.stack}つ目` : d.aim || '';
     b.append(...[
-      el('span', 'band', el('b', '', KIND[d.kind]), d.kind === 'aid' ? null : el('span', '', /^(sp|mood)$/.test(d.kind) ? '枠を使わない' : d.kind === 'jam' ? '取るとすぐ届く' : d.union ? '決まった組み合わせ' : line(d.line).name)),
+      el('span', 'band', el('b', '', KIND[d.kind]), d.kind === 'aid' ? null : el('span', '', /^(sp|mood)$/.test(d.kind) ? '枠を使わない' : d.union ? '決まった組み合わせ' : line(d.line).name)),
       el('span', 'top', el('kbd', '', String(i + 1)), icon, el('span', '', el('b', 'name', d.name), el('small', 'tag', tag, d.type ? typeTag(d.type) : null, c.step === 2 ? el('em', '', '2段階！') : null))),
       Preview.forChoice(c, w, width - 36, innerHeight > 760 ? 108 : 96), el('span', 'desc', d.desc), rows,
       d.mix ? mixBar(d.mix, w.st, width - 36) : null,
       d.mix ? el('span', 'ratiorow', ratios(d.stat), growTag(c.id)) : d.lv ? el('span', 'growrow', growth(c.id, d.old, d.lv), growTag(c.id), el('small', '', GROWS[def(c.id).grow].note)) : null,
-      el('span', 'foot', lineProgress(c, w), hints(c, w))].filter(Boolean));
+      el('span', 'foot', lineProgress(c, w), hints(c, w)), c.jam ? omake(c.jam) : null].filter(Boolean));
     return b;
   }
 
@@ -218,8 +216,9 @@
   function record(c) {
     if (c.type !== 'union' && !def(c.id)) return null;
     const id = c.type === 'union' ? `+${c.id}` : c.type === 'evolve' ? `${c.id}*${c.id === 'shot' ? c.line : ''}` : c.id, r = (store.dex[id] ??= { n: 0, lv: 0 }), fresh = !r.n;
-    if (fresh || c.lv === 1 || /^(evolve|special|union|jam|mood)$/.test(c.type)) r.n++;
+    if (fresh || c.lv === 1 || /^(evolve|special|union|mood)$/.test(c.type)) r.n++;
     r.lv = Math.max(r.lv, c.lv || 1);
+    if (c.jam) (store.dex[c.jam] ??= { n: 0, lv: 1 }).n++;
     save();
     return fresh ? describe(c).name : null;
   }
@@ -257,7 +256,7 @@
       return b;
     }))), el('section', 'dex-sp', el('h3', '', kindTag('sp'), el('small', '', '宝箱から1つ選べる。攻撃・ステータスの枠は使わない')), el('div', '', ...Object.keys(SPECIALS).filter(id => !SPECIALS[id].vs).map(plainTile))),
     el('section', 'dex-sp', el('h3', '', kindTag('mood'), el('small', '', 'レベルアップで選べる。枠は使わず、上げ下げできる')), el('div', '', ...Object.keys(MOODS).map(plainTile))),
-    el('section', 'dex-sp', el('h3', '', kindTag('jam'), el('small', '', '対戦だけに出る。相手への妨害と、対戦用の特別強化')), el('div', '', ...[...Object.keys(JAMS), ...Object.keys(SPECIALS).filter(id => SPECIALS[id].vs)].map(plainTile))));
+    el('section', 'dex-sp', el('h3', '', kindTag('jam'), el('small', '', '対戦だけに出る。妨害は、強化のカードにおまけで付いてくる')), el('div', '', ...[...Object.keys(JAMS), ...Object.keys(SPECIALS).filter(id => SPECIALS[id].vs)].map(plainTile))));
     Preview.clear();
     tint($('#dex .dex-detail'), sel.union || sel.line === 'guide' ? GOLD : line(sel.line || def(sel.item).line).color).replaceChildren(...(sel.union ? unionDetail(sel.union) : sel.line ? lineDetail(sel.line) : itemDetail(sel.item)));
   }
@@ -306,7 +305,7 @@
     const d = def(id), kind = kindOf(id), r = store.dex[id], tags = el('div', 'tags', kindTag(kind), tone(kind) ? null : lineTag(d.line), r && kind === 'atk' ? typeTag(d.type) : null);
     if (!r) return [tags, el('h3', 'big', '？？？'), el('p', '', `まだ手に入れていません。${kind === 'jam' || d.vs ? '対戦' : kind === 'sp' ? '宝箱' : 'レベルアップ'}で手に入れると、ここに載ります。`)];
     if (kind === 'jam' || kind === 'mood') return [tags, el('div', 'head', cap(kind, tone(kind), d.icon), el('h3', 'big', d.name)), el('p', '', `${d.desc}。`), Preview.forDex(id, 312),
-      ...(kind === 'jam' ? [el('p', '', d.self ? '1つにつき、1回返せます。' : `届く相手：${d.all ? '自分以外の全員' : 'だれか1人（くじで決まる）'}${d.sec ? `。${d.sec}秒続きます` : ''}。`)]
+      ...(kind === 'jam' ? [el('p', '', d.self ? '1つにつき、1回返せます。' : `届く相手：${d.all ? '自分以外の全員' : 'だれか1人（くじで決まる）'}${d.sec ? `。${d.sec}秒続きます` : ''}。`), el('p', '', '対戦中、強化のカードにおまけで付いています。そのカードを取ると、すぐに届きます。')]
         : [el('p', '', `1回で勢いが1段${d.step > 0 ? '上がり' : '下がり'}、${heatRows(d.step).map(([n, v]) => `${n}が${v}`).join('、')}になります。勢いは${HEAT.min}から${HEAT.max}まで。`)]), el('p', 'count', `手に入れた回数 ${r.n}回`)];
     if (kind === 'sp') return [tags, el('div', 'head', cap('sp', GOLD, d.icon), el('h3', 'big', d.name)), el('p', '', `${d.desc}。`), Preview.forDex(id, 312),
       el('p', '', SP_NOTE[id] || `1つにつき ${d.label} +${d.add}${d.unit}。`), el('p', 'count', `重ねられる数 ${d.max}つ・手に入れた回数 ${r.n}回`)];

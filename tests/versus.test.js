@@ -50,13 +50,12 @@ test('koLevelsは正しく増加し上限がある', () => {
 });
 
 test('drunkPower・darkPowerは範囲内', () => {
-  assert.strictEqual(V.drunkPower(100,100), 0.35);
-  assert(V.drunkPower(200,100) > 0.35);
-  assert(V.drunkPower(100,200) < 0.35);
-  assert(V.drunkPower(100,100) >= 0.2 && V.drunkPower(100,100) <= 1);
-  assert.strictEqual(V.darkPower(0), 0.35);
+  assert.strictEqual(V.drunkPower(100,100), 0.75);
+  assert(V.drunkPower(120,100) > 0.75 && V.drunkPower(1000,10) === 1);
+  assert(V.drunkPower(100,200) < 0.75 && V.drunkPower(0,900) === 0.55);
+  assert.strictEqual(V.darkPower(0), 0.6);
   assert.strictEqual(V.darkPower(100), 1);
-  assert(V.darkPower(50) > 0.35 && V.darkPower(50) < 1);
+  assert(V.darkPower(50) > 0.6 && V.darkPower(50) < 1);
 });
 
 test('standingsはスコア順・順位・goneを考慮', () => {

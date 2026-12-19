@@ -5,7 +5,7 @@
   const Dopa = (globalThis.Dopa ??= {});
   const { Versus, ENEMIES, JAMS, RIVALS, VS, CPUS } = Dopa;
 
-  const PROTOCOL = 1;       // 版の違うページどうしをつながないための番号
+  const PROTOCOL = 2;       // 版の違うページどうしをつながないための番号
   const EVERY = 0.4;        // 得点などを送る間隔（秒）
   const SILENT = 10;        // 試合中にこれだけ音沙汰がなければ、抜けたとみなす（秒）。待合室では、その6倍まで待つ
   const BEAT = 3;           // 試合中でないあいだ、つながっていると知らせる間隔（秒）

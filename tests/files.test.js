@@ -29,3 +29,11 @@ test('隠しファイルは無視し、空のファイルは理由つきで飛�
   assert.deepEqual(r.items.map(x => x.path), ['a/第2章.log', 'a/第10章.txt']);
   assert.deepEqual(r.skipped.map(x => x.path).sort(), ['a/空.txt', 'a/絵.png'].sort());
 });
+
+test('ファイルは、数字・漢数字・上中下の順に並ぶ', () => {
+  const sort = s => s.split(' ').sort(Dopa.Files.natural).join(' ');
+  assert.equal(sort('10.txt 2.txt 1.txt'), '1.txt 2.txt 10.txt');
+  assert.equal(sort('第三章.txt 第十二章.txt 第二章.txt 第一章.txt 第十章.txt 第二十章.txt'), '第一章.txt 第二章.txt 第三章.txt 第十章.txt 第十二章.txt 第二十章.txt');
+  assert.equal(sort('下巻.txt 上巻.txt 中巻.txt'), '上巻.txt 中巻.txt 下巻.txt');
+  assert.equal(sort('本(下).txt 本(上).txt'), '本(上).txt 本(下).txt');
+});

@@ -22,8 +22,10 @@
   // だれかが倒されたときの経験値（レベルいくつ分か）。たくさん倒してきた人ほど多く落とす
   const koLevels = (kos, killer) => (killer ? 0.9 : 0.45) * Math.min(3, 1 + 0.25 * kos);
   // 妨害の強さ（0〜1）。酩酊は速さの差、暗闇はかけた人の正確さで決まる
-  const drunkPower = (mine, theirs) => clamp(0.35 + ((mine + 30) / (theirs + 30) - 1) * 0.65, 0.2, 1);
-  const darkPower = clean => clamp(0.35 + (0.65 * clean) / 100, 0.35, 1);
+  const drunkPower = (mine, theirs) => clamp(0.75 + ((mine + 30) / (theirs + 30) - 1) * 0.5, 0.55, 1);
+  const darkPower = clean => clamp(0.6 + (0.4 * clean) / 100, 0.6, 1);
+  // 妨害の強さ（0〜1）。from はかけた人の { spd, clean }、spd は受ける人の打/分
+  const jamPower = (id, from, spd) => (id === 'drunk' ? drunkPower(from.spd, spd) : id === 'dark' ? darkPower(from.clean) : 1);
 
   // 順位をつけて並べる。同点は同じ順位（1, 1, 3）。降参・切断した人は下へ
   function standings(players) {
@@ -57,7 +59,7 @@
   // CPU。本物の画面は持たず、強さだけをまねる。skill は腕前（-0.55〜1.6）、style は性格（CPUS の1つ）
   class Cpu {
     constructor({ id, skill = 0.5, style = CPUS[0], auto = false, rng = Math.random, names = [] }) {
-      Object.assign(this, { skill, style, auto, lead: 0.55 + rng() * 0.45, rng, names, t: 0, daze: 0, foes: 4, from: {}, downT: 0, kill: 0, next: 8 + rng() * 5, seed: rng() * 9 });
+      Object.assign(this, { skill, style, auto, lead: 0.6 + rng() * 0.48, rng, names, t: 0, daze: 0, foes: 4, from: {}, downT: 0, kill: 0, next: 8 + rng() * 5, seed: rng() * 9 });
       this.p = { id, name: '', cpu: true, gone: false, down: false, score: 0, hp: 100, max: 100, level: 1, kos: 0, deaths: 0, kills: 0, keys: 0, miss: 0, spd: 0, clean: 50, ref: (90 + skill * 220) * style.pace, hide: style.hide, lure: 0 };
     }
     receive(from, msg) {
@@ -65,7 +67,7 @@
         const n = Math.min(msg.list.length, 60 - Math.floor(this.foes));
         if (n > 0) { this.foes += n; this.from[from] = (this.from[from] || 0) + n; }
       }
-      if (msg.t === 'jam') this.daze = 8; // 妨害を受けると、しばらく手が鈍る
+      if (msg.t === 'jam') this.daze = Math.min(20, Math.max(0, this.daze) + Math.min(10, JAMS[msg.id]?.sec || 8)); // 妨害を受けると、しばらく手が鈍る
       if (msg.t === 'ko' && from !== this.p.id) {
         if (msg.by === this.p.id) this.p.kos++;
         if (!this.p.down) this.next -= koLevels(msg.kos, msg.by === this.p.id) * this.gap;
@@ -77,7 +79,7 @@
       const men = players.filter(x => !x.cpu && !x.gone);
       if (!men.length) return;
       const mean = k => men.reduce((n, x) => n + x[k], 0) / men.length, goal = mean('score') * this.lead, p = this.p;
-      this.skill = clamp(this.skill + clamp(((goal - p.score) / (goal + 1500)) * 4, -1, 1) * dt * 0.05, -0.55, 1.6);
+      this.skill = clamp(this.skill + clamp(((goal - p.score) / (goal + 1500)) * 4, -1, 1) * dt * 0.07, -0.55, 1.6);
       p.ref += (mean('ref') * (0.75 + this.skill * 0.35) * this.style.pace - p.ref) * Math.min(1, dt * 0.1);
     }
     step(dt, players, send) {
@@ -85,7 +87,7 @@
       if (this.auto) this.chase(dt, players);
       if (p.down) { if ((this.downT -= dt) <= 0) { p.down = false; p.hp = p.max; this.foes = 3; } return; }
       this.t += dt; this.daze -= dt;
-      p.spd += (p.ref * (0.9 + 0.2 * Math.sin(this.t * 0.7 + this.seed)) - p.spd) * Math.min(1, dt * 0.8);
+      p.spd += (p.ref * (this.daze > 0 ? VS.daze[0] : 1) * (0.9 + 0.2 * Math.sin(this.t * 0.7 + this.seed)) - p.spd) * Math.min(1, dt * 0.8);
       p.clean = clamp(p.clean + dt * 4, 0, 100);
       if (rng() < dt * 0.12 * style.miss) { p.clean /= 2; p.miss++; }
       p.keys += (p.spd / 60) * dt;
@@ -93,7 +95,7 @@
       // 敵がわいて、倒して、倒したぶんを相手へ送る
       this.foes = Math.min(60, this.foes + dt * (0.45 + this.t / 260) * (0.7 + this.skill));
       const sent = {};
-      for (this.kill += dt * (0.8 + this.skill * 1.3) * style.kill * (1 + p.level * 0.045) * (this.daze > 0 ? 0.55 : 1); this.kill >= 1; this.kill--) {
+      for (this.kill += dt * (0.8 + this.skill * 1.3) * style.kill * (1 + p.level * 0.045) * (this.daze > 0 ? VS.daze[1] : 1); this.kill >= 1; this.kill--) {
         if (this.foes < 1) continue;
         const mine = Object.keys(this.from).filter(id => this.from[id] > 0), borrowed = mine.reduce((n, id) => n + this.from[id], 0);
         const guest = rng() < borrowed / this.foes;
@@ -106,10 +108,11 @@
       for (const to in sent) send(to, { t: 'foes', list: sent[to] });
       if ((this.next -= dt) <= 0) {
         p.level++; this.next = this.gap * (0.7 + rng() * 0.6);
-        if (rng() < style.jam) {
+        if (rng() < style.jam * Math.min(1, 3 / Math.max(1, players.length - 1))) {
           const ids = Object.keys(JAMS).filter(id => !JAMS[id].self), id = ids[(rng() * ids.length) | 0];
           send(JAMS[id].all ? null : pickTarget(players, p.id, {}, rng), { t: 'jam', id, spd: p.spd, clean: p.clean });
-        } else if (this.names.length) send(null, { t: 'got', name: this.names[(rng() * this.names.length) | 0] });
+        }
+        if (this.names.length) send(null, { t: 'got', name: this.names[(rng() * this.names.length) | 0] });
       }
       const crowd = this.foes - 10;
       p.hp = Math.min(p.max, p.hp - dt * (crowd > 0 ? (crowd * (1.6 - this.skill * 0.7)) / style.tough : -1.5));
@@ -120,5 +123,5 @@
     }
   }
 
-  Dopa.Versus = { alive, pickTarget, foeChance, koLevels, drunkPower, darkPower, standings, pack, unpack, Cpu };
+  Dopa.Versus = { alive, pickTarget, foeChance, koLevels, drunkPower, darkPower, jamPower, standings, pack, unpack, Cpu };
 })();

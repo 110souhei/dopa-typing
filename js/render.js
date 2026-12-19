@@ -416,7 +416,7 @@
       g.shadowBlur = 0;
       g.fillStyle = INK;
       const label = ui.key === ' ' ? '␣' : (ui.key || '').toUpperCase();
-      g.font = `700 32px ${DISPLAY}`; g.fillText(label, 0, y + 1);
+      g.font = `700 32px ${DISPLAY}`; g.globalAlpha = 1 - (this.veil || 0) * 0.82; g.fillText(label, 0, y + 1); g.globalAlpha = 1; // 暗闇では、次の文字だけが薄くなる
     }
     drawFx(dt) {
       const g = this.g;

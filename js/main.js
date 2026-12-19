@@ -5,8 +5,8 @@
   const { $, $$, el, fmt, mmss, store, save, toast, pulse } = Dopa.UI;
 
   const R = new Renderer($('#cv'));
-  // デバッグモード（debug.js）と動作確認から使う入口。rate は時間の進む速さ、nudge は止めたまま進めるコマ数、awake は裏に回っても止めない、inset は右側のパネルの幅
-  const D = Dopa.debug = { rate: 1, nudge: 0, awake: false, inset: 0, get world() { return world; }, get matcher() { return matcher; }, get screen() { return screen; }, get cursor() { return cursor; } };
+  // デバッグモード（debug.js）と動作確認から使う入口。rate は時間の進む速さ、nudge は止めたまま進めるコマ数、awake は裏に回っても止めない、inset は右側のパネルの幅、curse はひとりのときに妨害を見せる係
+  const D = Dopa.debug = { rate: 1, nudge: 0, awake: false, inset: 0, curse: null, get world() { return world; }, get matcher() { return matcher; }, get screen() { return screen; }, get cursor() { return cursor; }, get mark() { return (!vs && stream?.mark?.(cursor)) || null; } };
   let screen = 'title', world = null, stream = null, matcher = null;
   let cursor = 0, phraseMiss = false, phraseKeys = 0, started = false;
   let timeScale = 1, rampT = 0, slowT = 0, missMap = {}, swallowN = false;
@@ -16,6 +16,7 @@
   const live = () => !!vs && /^(play|level|chest|keep|menu)$/.test(screen); // 対戦は、どの画面を開いていても進み続ける
 
   function show(name) { if (!/^(level|chest|dex)$/.test(name)) Preview.clear(); if (world) world.choosing = /^(level|chest|keep)$/.test(name); screen = name; document.body.dataset.screen = name; }
+  const announcing = () => $('#banner').getAnimations().some(a => a.playState === 'running'); // 大きな知らせが出ている最中か
   function banner(main, sub = '', cls = '') {
     const b = $('#banner');
     b.className = '';
@@ -49,36 +50,40 @@
     if (b) r.append(el('small', '', `${b.kpm}打/分・${mmss(b.time)}生存${b.clear ? '・クリア済み' : ''}`));
   }
 
-  $('#start').onclick = begin;
+  $('#start').onclick = () => begin();
+  $('#start-top').onclick = () => begin('top');
   let starting = false;
-  async function begin() {
+  async function begin(from) { // from は Source.prepare と同じ
     if (starting) return;
     starting = true;
     Audio.init();
     $('#start').classList.add('busy');
     try {
-      const st = await Source.prepare();
+      const st = await Source.prepare(from);
       if (st) startGame(st);
     } finally { starting = false; $('#start').classList.remove('busy'); }
   }
 
   // ================= ゲームの開始と終了 =================
-  function startGame(st = null, party = null) {
+  // st を渡さなければ、いまの文章でもう一度。top なら文章の先頭から、そうでなければ打っていた場所から
+  function startGame(st = null, party = null, top = false) {
     vs = party; document.body.classList.toggle('vs', !!vs);
     document.activeElement?.blur(); // 入力欄から離れると IME が効かなくなり、そのまま打てる
-    if (st) stream = st; else if (!stream.looping) stream = new Source.Stream(null, stream.opts); // もう一度：ランダムなら別の文章で
-    world = new World({ difficulty: vs ? 'auto' : store.difficulty, practice: !vs && store.opts.practice, versus: !!vs, emit: onEvent });
+    if (st) stream = st;
+    else if (!stream.looping || top) { stream = new Source.Stream(stream.src, stream.opts); stream.hold = true; } // ランダムなら別の文章で
+    else stream.start = (cursor + (matcher.done ? 1 : 0)) % (stream.len || Infinity);
+    world = new World({ difficulty: vs ? 'auto' : store.difficulty, practice: !vs && store.opts.practice, versus: !!vs, rivals: vs?.rivals, emit: onEvent });
     R.reset(); R.resize();
-    cursor = 0; started = false; missMap = {}; timeScale = 1; rampT = 0; slowT = 0; acc = 0;
+    cursor = stream.start || 0; started = false; missMap = {}; timeScale = 1; rampT = 0; slowT = 0; acc = 0;
     notice = null; gained = []; fresh = []; kept = {}; chest = null;
     onEvent('gain', { type: 'weapon', id: 'shot', lv: 1, line: null }); gained = [];
     $('#strip').replaceChildren(); stripNodes.clear();
     $('#boss').hidden = true; document.body.classList.remove('fever');
     show('play'); // 幅を測るので、表示してから並べる
-    setPhrase(0, true);
+    setPhrase(cursor, true);
     drawSlots();
     Audio.startBgm(); Audio.mood(0, false); Audio.unduck();
-    if (!vs) banner('打てばはじまる', stream.at(0).ascii ? 'IMEはオフで' : 'ローマ字入力・IMEはオフで', 'hold');
+    if (!vs) banner('打てばはじまる', (stream.at(cursor).first ? '' : 'しおりの続きから　') + (stream.at(cursor).ascii ? 'IMEはオフで' : 'ローマ字入力・IMEはオフで'), 'hold');
   }
   function finish(clear) {
     const s = world.stats, kpm = world.t > 1 ? Math.round((s.keys / world.t) * 60) : 0;
@@ -101,10 +106,11 @@
     if (weak.length) { wb.append(el('span', '', 'よく間違えたキー')); for (const [k, n] of weak) { const c = el('kbd', '', k === ' ' ? '空白' : k.toUpperCase()); c.append(el('small', '', `${n}回`)); wb.append(c); } }
     $('#newdex').replaceChildren(...(fresh.length ? [el('span', '', '図鑑に新しく登録'), ...fresh.map(n => el('b', '', n))] : []));
     $('#endless').hidden = !clear;
+    $('#again span').textContent = stream.looping ? '続きから もう一度' : 'もう一度'; $('#again-top').hidden = !stream.looping;
     Audio.duck(9999); Audio.mood(0.2, false);
     show('result'); lockInput(700);
   }
-  function toTitle() { world = null; vs = null; started = false; document.body.classList.remove('fever', 'vs'); Audio.stopBgm(); R.reset(); show('title'); drawRecord(); $('#banner').className = ''; }
+  function toTitle() { world = null; vs = null; started = false; document.body.classList.remove('fever', 'vs'); Audio.stopBgm(); R.reset(); show('title'); drawRecord(); Source.refresh(); $('#banner').className = ''; }
 
   // ================= 打鍵 =================
   const nextKeysOf = i => Romaji.firstKeys(stream.at(i).phrase.r);
@@ -142,6 +148,7 @@
     drawUnits();
     R.write(it.phrase.units.map(u => u.s).join(''), tierColor(world.combo, R.time));
     world.phraseDone(!phraseMiss);
+    if (!vs) Source.bookmark(stream, cursor + 1);
     if (it.end && world.state === 'run') { const k = world.loopDone(); if (k) banner(stream.looping ? `${world.stats.loops + 1}周目` : '打ち切り！', `物攻・魔攻 +${(5 * k).toFixed(k < 1 ? 1 : 0)}%`, 'loop'); }
     if (world.state !== 'run') return;
     setPhrase(cursor + 1);
@@ -265,7 +272,7 @@
     show('play'); if (!vs) { rampT = ramp; timeScale = 0.12; } Audio.unduck();
     drawSlots();
     for (const c of gained) document.querySelector(`#hud-l [data-id="${c.id}"]`)?.closest('.cap').classList.add('got');
-    if (gained.length === 1 && gained[0].type !== 'jam') { const d = Items.describe(gained[0], world); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
+    if (gained.length === 1) { const d = Items.describe(gained[0], world); R.text(0, -62, `${d.name}${d.lv ? ` Lv${d.lv}` : ''}`, d.color, 28, 1.6, 4); }
     gained = [];
     notice = vs?.takeSign() || notice;
     if (notice) { banner(...notice); notice = null; }
@@ -273,7 +280,7 @@
   addEventListener('blur', () => { if (!vs && !D.awake && screen === 'play' && started) pause(); });
   document.addEventListener('visibilitychange', () => { if (!vs && document.hidden && screen === 'play' && started) pause(); });
   $('#resume').onclick = resume;
-  $('#restart').onclick = () => startGame();
+  $('#restart').onclick = $('#again-top').onclick = () => startGame(null, null, true);
   $('#quit').onclick = $('#back').onclick = toTitle;
   $('#again').onclick = () => startGame();
   $('#endless').onclick = () => { world.continueEndless(); Audio.unduck(); banner('エンドレス', 'どこまでも打て'); setPhrase(cursor + 1); backToPlay(); };
@@ -328,7 +335,7 @@
   function openLevel() {
     world.pendingLevels--;
     const old = kept.level; kept.level = null; leaving = false;
-    offer = old?.offer || world.choices(); shown = old?.shown || vs?.dream(offer) || offer;
+    offer = old?.offer || world.choices(); shown = old?.shown || (vs || D.curse)?.dream(offer) || offer;
     drawCards();
     show('level'); lockInput(450); Audio.duck(9999); Audio.sfx.ui();
   }
@@ -452,7 +459,7 @@
       case 'guard': S.guard(); break;
       case 'kill':
         S.kill(b);
-        if (b >= 10 && R.time > praiseT && !$('#banner').getAnimations().length) { praiseT = R.time + 2.5; R.text(0, -112, b >= 25 ? `${b}体撃破!!` : b >= 16 ? '一網打尽！' : 'ごっそり！', '#f4ff3a', b >= 25 ? 44 : 32, 1.1); }
+        if (b >= 10 && R.time > praiseT && !announcing()) { praiseT = R.time + 2.5; R.text(0, -112, b >= 25 ? `${b}体撃破!!` : b >= 16 ? '一網打尽！' : 'ごっそり！', '#f4ff3a', b >= 25 ? 44 : 32, 1.1); }
         break;
       case 'gem': S.gem(a); break;
       case 'phrase': S.phrase(a); if (a) pulse($('#panel'), 'perfect'); break;
@@ -591,7 +598,7 @@
         while (acc >= STEP) { acc -= STEP; world.step(STEP); }
         Audio.mood(Math.min(1, 0.15 + world.combo / 160 + (world.boss ? 0.25 : 0)), world.fever > 0);
       }
-      if (world) { R.draw(world, Math.min(0.05, game), { key: matcher.nextKey }); vs?.paint(); drawHud(); }
+      if (world) { R.draw(world, Math.min(0.05, game), { key: matcher.nextKey }); (vs || D.curse)?.paint(); drawHud(); }
     } else if (world && !/^(title|versus)$/.test(screen)) {
       R.draw(world, /^(result|standing)$/.test(screen) ? real * 0.3 : 0, { key: matcher.nextKey });
     } else R.draw(null, real, {});
@@ -606,7 +613,7 @@
 
   // 対戦（party.js）から使う入口
   Dopa.Game = {
-    get world() { return world; }, get screen() { return screen; }, R, show, banner, back: backToPlay, redraw: drawSlots, quit: toTitle,
+    get world() { return world; }, get screen() { return screen; }, R, show, banner, announcing, back: backToPlay, redraw: drawSlots, quit: toTitle,
     play(st, party) { startGame(st, party); },
     go() { started = true; },
     stop() { started = false; document.body.classList.remove('fever'); $('#boss').hidden = true; Audio.duck(9999); Audio.mood(0.2, false); },

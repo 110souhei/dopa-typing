@@ -23,7 +23,7 @@
   const OTHER_TYPE = { counter: 'phys', soul: 'magic' };
 
   class World {
-    constructor({ difficulty = 'auto', practice = false, versus = false, rng = Math.random, emit = () => {} } = {}) {
+    constructor({ difficulty = 'auto', practice = false, versus = false, rivals = 3, rng = Math.random, emit = () => {} } = {}) {
       Object.assign(this, { rng, emit, practice, difficulty, vs: versus });
       const preset = Dopa.DIFFICULTY[difficulty] || Dopa.DIFFICULTY.auto;
       this.adaptive = !preset.kpm;
@@ -46,6 +46,7 @@
       this.specials = versus ? { watch: 1 } : {}; // 特別強化：{ ID: 持っている数 }。枠は使わない
       this.heat = 0;        // 敵の勢い：挑発で+1、穏便で−1
       this.mirrors = 0;     // 対戦：持っているリフレクター
+      this.omake = versus ? VS.omake * Math.min(1, 3 / Math.max(1, rivals)) : 0; // 対戦：カードに妨害が付く確率
       this.inbox = []; this.inT = 0; // 対戦：相手から届いて、まだ出ていない敵
       this.choosing = false; // 対戦：アイテムを選んでいる最中か（画面側が書きこむ）
       this.held = versus ? SPECIALS.watch.add : 0; // 対戦：いま止めていられる残りの秒数
@@ -1015,12 +1016,19 @@
     moods() { return Object.keys(MOODS).filter(id => this.heat + MOODS[id].step >= HEAT.min && this.heat + MOODS[id].step <= HEAT.max).map(id => ({ type: 'mood', id, w: id === 'taunt' ? 0.8 : this.heat > 0 ? 0.6 + 0.4 * this.heat : 0.25 })); }
     // 対戦のカード：どの種類を育てていても、出やすさは変わらない
     deck(n) {
-      const all = [...this.evolutions(), ...this.unionable(), ...this.pool(), ...this.moods(), ...Object.keys(JAMS).map(id => ({ type: 'jam', id })), ...this.specialPool().filter(c => SPECIALS[c.id].vs)];
+      const all = [...this.evolutions(), ...this.unionable(), ...this.pool(), ...this.moods(), ...this.specialPool().filter(c => SPECIALS[c.id].vs)];
       const group = c => (c.type === 'evolve' || c.type === 'union' ? 'weapon' : c.type), size = {};
       for (const c of all) size[group(c)] = (size[group(c)] || 0) + 1;
       for (const c of all) c.w = VS.deck[group(c)] / size[group(c)];
-      return this.pick(all, n).map(c => this.lucky(c));
+      return this.attach(this.pick(all, n).map(c => this.lucky(c)));
     }
+    // おまけの妨害：強化のカードに、ときどき付いてくる
+    attach(cards) {
+      const ids = Object.keys(JAMS);
+      for (const c of cards) if (!/^(heal|gauge|score)$/.test(c.type) && this.rng() < this.omake) c.jam = ids[(this.rng() * ids.length) | 0];
+      return cards;
+    }
+    cast(id) { if (JAMS[id].self) this.mirrors++; else this.emit('jam', id); }
     choices(n = this.s.choices) {
       if (this.vs) return this.deck(n);
       const pool = [...this.pool(), ...(this.main ? this.moods() : [])];
@@ -1059,13 +1067,13 @@
           if (c.id === 'watch') this.held += SPECIALS.watch.add;
           break;
         case 'mood': this.heat = clamp(this.heat + MOODS[c.id].step, HEAT.min, HEAT.max); break;
-        case 'jam': if (JAMS[c.id].self) this.mirrors++; else this.emit('jam', c.id); break;
         case 'heal': this.heal(40); break;
         case 'gauge': this.gauge = GAUGE_MAX; break;
         case 'score': this.stats.score += 3000; break;
       }
       this.refresh();
       this.emit('gain', c);
+      if (c.jam) this.cast(c.jam);
       for (const k in LINES) if (this.ranks[k] > before[k]) this.emit('rank', k, this.ranks[k]);
     }
     // 宝箱：特別強化を3つ見せて、1つ（大当たりなら2つ）選んでもらう。選んだものは apply() に渡す
@@ -1073,7 +1081,7 @@
       this.pendingChests = Math.max(0, this.pendingChests - 1);
       const offer = this.pick(this.specialPool(), 3);
       for (const id of ['heal', 'gauge', 'score']) if (offer.length < 3) offer.push({ type: id, id });
-      return { offer, picks: this.rng() < Dopa.JACKPOT ? 2 : 1 };
+      return { offer: this.attach(offer), picks: this.rng() < Dopa.JACKPOT ? 2 : 1 };
     }
     specialPool() {
       return Object.keys(SPECIALS).filter(id => {

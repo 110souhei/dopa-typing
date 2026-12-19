@@ -1,70 +1,52 @@
-// 打つ文章の管理。テキスト欄・読み込んだフォルダ・読みの修正・プレビューと、
-// ゲームへ文節を渡す Stream。
+// 打つ文章の管理。テキスト欄・開いたファイルの一覧・しおり・読みの修正・プレビュー。
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { Text, Files, PASSAGES, UI: { $, el, fmt, store, save, keep, toast } } = Dopa;
+  const { Text, Files, Shelf, Stream, PASSAGES, UI: { $, el, fmt, store, save, marks, saveMarks, keep, toast } } = Dopa;
 
-  const CHUNK = 3000;      // この字数ずつ読みを調べる（長い文章でも止まらないように）
   const PREVIEW = 20000;   // プレビューで調べる字数の上限
-
-  function split(text) {
-    const out = [];
-    let buf = '';
-    for (let line of text.replace(/\r\n?/g, '\n').split('\n')) {
-      while (line.length > CHUNK) {
-        const k = line.lastIndexOf('。', CHUNK) + 1 || line.lastIndexOf(' ', CHUNK) + 1 || CHUNK;
-        if (buf) { out.push(buf); buf = ''; }
-        out.push(line.slice(0, k)); line = line.slice(k);
-      }
-      if (buf && buf.length + line.length > CHUNK) { out.push(buf); buf = ''; }
-      buf += line + '\n';
-    }
-    if (buf.trim()) out.push(buf);
-    return out;
-  }
-
-  // 何番目の文節でも at(i) で取り出せる。渡された文章は最後まで行くと先頭へ戻り、
-  // src が null のときは用意した文章がランダムに続く
-  class Stream {
-    constructor(src, opts) {
-      Object.assign(this, { opts, items: [], bag: [], looping: !!src, files: src?.length || 0, len: 0, next: 0 });
-      let from = 0;
-      this.chunks = src && src.flatMap((s, file) => split(s.text).map(text => { const c = { text, file, name: s.name, from }; from += text.length; return c; }));
-      this.total = from;
-    }
-    add(text, info, at) {
-      const d = Text.build(text, this.opts);
-      d.phrases.forEach((phrase, i) => this.items.push({ ...info, phrase, ascii: d.ascii, first: i === 0 && info.first, at: at(i / d.phrases.length), end: false }));
-      return d.phrases.length;
-    }
-    grow() {
-      if (!this.chunks) {
-        if (!this.bag.length) this.bag = PASSAGES.map((_, k) => k).sort(() => Math.random() - 0.5);
-        this.add(PASSAGES[this.bag.pop()].text, { first: true }, u => u);
-        this.items.at(-1).end = true;
-        return;
-      }
-      const c = this.chunks[this.next++], prev = this.items.at(-1);
-      this.add(c.text, { name: c.name, file: c.file, first: !prev || prev.file !== c.file }, u => (c.from + u * c.text.length) / this.total);
-      if (this.next === this.chunks.length && this.items.length) { this.len = this.items.length; this.items.at(-1).end = true; }
-    }
-    at(i) {
-      while (!this.len && this.items.length <= i + 1 && (!this.chunks || this.next < this.chunks.length)) this.grow();
-      return this.items[this.len ? i % this.len : i];
-    }
-  }
+  const SAVE_AFTER = 10;   // 最初から打ち直したとき、この数の文節を打つまでは前のしおりを残す（押し間違えても戻れるように）
+  const EXAMPLE = '今日は朝から雨が降っていたので、部屋で新しいキーボードの箱を開けた。\n打つたびに小気味いい音がして、気がつくと日記を三ページも書いていた。\n内容はほとんど、キーボードの感想だった。';
 
   // ---- テキスト欄 ----
   const box = $('#text'), status = $('#status');
-  let lib = null;          // {name, files: [{path, text, on}], skipped, sel}
+  let lib = null;          // { files: [{ path, text, on }], skipped, sel }（shelf.js）
   let job = 0, debounce = 0;
   let ready = null;        // 直近の調べ終わりを待つ約束
 
   const sources = () => {
-    if (lib) return lib.files.filter(f => f.on && f.text.trim()).map(f => ({ name: f.path, text: f.text }));
-    return box.value.trim() ? [{ name: '', text: box.value }] : null;
+    if (lib) return lib.files.filter(f => f.on && f.text.trim()).map(f => ({ id: f.path, name: Shelf.label(lib, f.path), text: f.text }));
+    return box.value.trim() ? [{ id: '', name: '', text: box.value }] : null;
   };
+  // テキスト欄に書いたぶんを、一覧にも入れておく
+  const sync = () => { if (lib) lib.files[lib.sel].text = box.value; };
+
+  // ---- しおり ----
+  // いま打つ文章のうち、いちばん新しいしおりの場所 { file, n, m }。先頭から打つときは null
+  function place(src = sources()) {
+    let file = -1, m = null;
+    src?.forEach((s, i) => { const x = marks[s.id]; if (x && (!m || x.t > m.t)) { file = i; m = x; } });
+    if (!m) return null;
+    const n = m.done ? 0 : Stream.find(src[file].text, m);
+    return n < 0 || (!n && !file) ? null : { file, n, m, name: src[file].name };
+  }
+  // i 番目の文節の前まで打ったので、そこにはさむ
+  function bookmark(st, i) {
+    if (!st.looping || !st.src || (st.hold && i - st.start < SAVE_AFTER)) return;
+    const was = st.at(i - 1), m = st.mark(i), t = Date.now();
+    st.hold = false;
+    if (was.end) for (const s of st.src) delete marks[s.id]; // 全部打ち終わった。次の周は、しおりなしから
+    else if (was.id !== m.id) marks[was.id] = { done: true, n: 0, s: '', k: 0, r: 1, t: t - 1 };
+    marks[m.id] = { n: m.n, s: m.s, k: m.k, r: m.r, t };
+    saveMarks();
+  }
+  const percent = r => `${Math.min(99, Math.max(1, Math.round(r * 100)))}%`;
+  function drawStart() {
+    const p = place(), on = !!p;
+    $('#start-top').hidden = !on; $('#start').classList.toggle('from', on);
+    $('#start b').textContent = p?.n ? '続きから' : 'はじめる';
+    $('#start small').textContent = !on ? '' : p.n ? [p.name, percent(p.m.r), `「${p.m.s.slice(p.m.k, p.m.k + 12)}…」`].filter(Boolean).join('　') : `${p.name}　から`;
+  }
   async function readerFor(texts) {
     if (!texts.some(Text.needsReader)) return { reader: null };
     const web = location.protocol !== 'file:';
@@ -73,7 +55,8 @@
 
   async function analyze() {
     const me = ++job, text = box.value, notes = [];
-    if (lib) { lib.files[lib.sel].text = text; keep.set('library', lib); } else { store.text = text; save(); }
+    if (lib) { sync(); keep.set('library', lib); } else { store.text = text; save(); }
+    drawStart();
     $('#preview').hidden = true;
     if (!lib && !text.trim()) { status.textContent = `空のままはじめると、用意した${PASSAGES.length}種類の文章からランダムに出ます。`; return; }
     const part = text.slice(0, PREVIEW);
@@ -95,15 +78,19 @@
   }
   const changed = () => { clearTimeout(debounce); job++; status.textContent = '…'; debounce = setTimeout(() => { ready = analyze(); }, 450); };
 
-  // はじめる直前に呼ぶ。打てる状態の Stream か、打てないときは null を返す
-  async function prepare() {
+  // はじめる直前に呼ぶ。打てる状態の Stream か、打てないときは null を返す。
+  // from は 'mark'（しおりから。なければ先頭から）か 'top'（先頭から）か、しおりそのもの（Stream.mark）
+  async function prepare(from = 'mark') {
     clearTimeout(debounce);
     ready = analyze();
     await ready;
     const src = sources();
     if (src && !src.length) { toast('打つファイルを1つ以上選んでください'); return null; }
     const { reader } = src ? await readerFor(src.map(s => s.text)) : { reader: null };
-    const st = new Stream(src, { punct: store.opts.punct, reader, fixes: store.fixes });
+    let at = from === 'mark' ? place(src) : null;
+    if (src && from?.id !== undefined) { const file = src.findIndex(s => s.id === from.id), n = file < 0 ? -1 : Stream.find(src[file].text, from); if (n >= 0) at = { file, n }; }
+    const st = new Stream(src, { punct: store.opts.punct, reader, fixes: store.fixes }, at);
+    st.hold = !at && !!place(src);
     if (!st.at(0)) { toast('打てる文字がありません'); return null; }
     return st;
   }
@@ -154,16 +141,19 @@
 
   // ---- 読み込んだファイルの一覧 ----
   function drawLib() {
+    $('#open').textContent = lib ? 'ファイルを追加' : 'ファイルを開く'; $('#open-dir').textContent = lib ? 'フォルダを追加' : 'フォルダを開く';
+    $('#clear').textContent = undo ? '元に戻す' : lib ? 'すべて消す' : '空にする';
     $('#files').hidden = !lib;
     $('#sheet').classList.toggle('lib', !!lib);
     if (!lib) return;
-    $('#files-name').textContent = lib.name;
+    $('#files-name').textContent = Shelf.title(lib);
     $('#files ul').replaceChildren(...lib.files.map((f, i) => {
-      const c = el('input'), b = el('button', i === lib.sel ? 'on' : '', el('span', '', f.path), el('small', '', `${fmt(f.text.length)}字`));
-      c.type = 'checkbox'; c.checked = f.on; c.setAttribute('aria-label', `${f.path} を打つ`);
+      const m = marks[f.path], name = Shelf.label(lib, f.path), c = el('input'), b = el('button', i === lib.sel ? 'on' : '', el('span', '', name), m?.done ? el('small', 'read', '済') : m?.n ? el('small', 'read', percent(m.r)) : el('small', '', `${fmt(f.text.length)}字`));
+      b.style.setProperty('--read', m?.done ? 1 : m?.n ? m.r : 0);
+      c.type = 'checkbox'; c.checked = f.on; c.setAttribute('aria-label', `${name} を打つ`);
       c.onchange = () => { f.on = c.checked; changed(); };
-      b.type = 'button'; b.title = f.path;
-      b.onclick = () => { lib.files[lib.sel].text = box.value; lib.sel = i; box.value = f.text; box.scrollTop = 0; drawLib(); changed(); };
+      b.type = 'button'; b.title = `${f.path}（${fmt(f.text.length)}字）`;
+      b.onclick = () => { sync(); lib.sel = i; open(); };
       return el('li', '', c, b);
     }));
     const bad = $('#files-bad'), n = lib.skipped.length;
@@ -171,12 +161,36 @@
     bad.querySelector('summary').textContent = `読めなかったファイル ${n}`;
     bad.querySelector('div').replaceChildren(...lib.skipped.slice(0, 200).map(s => el('p', '', el('b', '', s.path), ` ${s.why}`)));
   }
+  // 選んでいるファイルを表示して、一覧を描き直す
+  function open() { box.value = lib ? lib.files[lib.sel].text : store.text; box.scrollTop = 0; drawLib(); document.querySelector('#files li button.on')?.scrollIntoView({ block: 'nearest' }); changed(); }
+  const shift = d => () => { sync(); lib = Shelf.move(lib, lib.sel, d); open(); };
+  $('#file-up').onclick = shift(-1);
+  $('#file-down').onclick = shift(1);
+  $('#file-del').onclick = () => { sync(); undo = { lib }; lib = Shelf.remove(lib, lib.sel); if (!lib) { keep.set('library', null); store.text = ''; } open(); };
+  $('#file-from').onclick = () => {
+    const f = lib.files[lib.sel], m = marks[f.path];
+    f.on = true; marks[f.path] = { ...(m && !m.done ? m : { n: 0, s: '', k: 0, r: 0 }), t: Date.now() };
+    saveMarks(); open();
+    toast(`次は「${Shelf.label(lib, f.path)}」${marks[f.path].n ? 'の続き' : ''}から打ちます`);
+  };
   const setAll = on => { lib.files.forEach(f => { f.on = on; }); drawLib(); changed(); };
   $('#files-all').onclick = () => setAll(true);
   $('#files-none').onclick = () => setAll(false);
 
-  let loading = 0;
-  async function load(listP, folder) {
+  // いまの一覧に足す。テキスト欄に書いた文章があれば、打たない状態で一覧に残す
+  function shelve(items, skipped) {
+    const text = box.value;
+    undo = null; sync();
+    if (!lib && text.trim() && text !== EXAMPLE) {
+      lib = Shelf.add(null, [{ path: Shelf.PASTED, text }]); lib.files[0].on = false;
+      if (marks['']) { marks[Shelf.PASTED] = marks['']; delete marks['']; saveMarks(); }
+    }
+    lib = Shelf.add(lib, items, skipped);
+    open();
+  }
+
+  let loading = 0, undo = null; // undo は、消す前の { lib, text }
+  async function load(listP) {
     const me = ++loading;
     clearTimeout(debounce); job++;
     status.textContent = '読み込んでいます…';
@@ -188,43 +202,45 @@
     } catch (e) { console.error(e); toast('読み込めませんでした'); }
     if (me !== loading) return;
     document.body.classList.remove('loading');
-    const { items, skipped } = res, dir = folder || items.some(x => x.path.includes('/'));
+    const { items, skipped } = res;
     if (!items.length) {
       toast(skipped.length === 1 ? `${skipped[0].path}：${skipped[0].why}` : list.length ? '文字を読み取れるファイルがありませんでした' : 'ファイルがありませんでした', 6000);
       changed();
       return;
     }
-    if (items.length === 1 && !dir) { lib = null; keep.set('library', null); box.value = items[0].text; } else {
-      const root = items[0].path.split('/')[0] + '/', one = dir && [...items, ...skipped].every(x => x.path.startsWith(root));
-      const cut = x => ({ ...x, path: one ? x.path.slice(root.length) : x.path });
-      lib = { name: one ? root.slice(0, -1) : '開いたファイル', files: items.map(x => ({ ...cut(x), on: true })), skipped: skipped.map(cut), sel: 0 };
-      box.value = lib.files[0].text;
-    }
-    toast(`${items.length}ファイルを読み込みました${skipped.length ? `（${skipped.length}ファイルは読めませんでした）` : ''}`);
-    drawLib(); changed();
+    const n = lib?.files.length || 0;
+    shelve(items, skipped);
+    const bad = lib.skipped.filter(x => [...items, ...skipped].some(y => y.path === x.path)).length;
+    toast(`${n ? `ファイルを追加しました。全部で${lib.files.length}ファイル` : `${lib.files.length}ファイルを読み込みました`}${bad ? `（${bad}ファイルは読めませんでした）` : ''}`);
   }
 
   // ---- つなぎ込み ----
-  box.addEventListener('input', changed);
-  $('#clear').onclick = () => { lib = null; keep.set('library', null); box.value = ''; drawLib(); changed(); box.focus(); };
-  $('#sample').onclick = () => { lib = null; keep.set('library', null); drawLib(); box.value = '今日は朝から雨が降っていたので、部屋で新しいキーボードの箱を開けた。\n打つたびに小気味いい音がして、気がつくと日記を三ページも書いていた。\n内容はほとんど、キーボードの感想だった。'; changed(); };
-  for (const [btn, input, folder] of [['#open', '#file', false], ['#open-dir', '#dir', true]]) {
+  box.addEventListener('input', () => { if (undo) { undo = null; drawLib(); } changed(); });
+  $('#clear').onclick = () => {
+    if (undo) { if (undo.lib) lib = undo.lib; else store.text = undo.text; undo = null; } else { sync(); undo = { lib, text: box.value }; lib = null; store.text = ''; keep.set('library', null); }
+    open(); box.focus();
+  };
+  $('#sample').onclick = () => { if (lib) shelve([{ path: Shelf.SAMPLE, text: EXAMPLE }], []); else { undo = null; store.text = EXAMPLE; open(); } };
+  for (const [btn, input] of [['#open', '#file'], ['#open-dir', '#dir']]) {
     $(btn).onclick = () => $(input).click();
-    $(input).onchange = e => { const list = Files.fromInput(e.target.files); e.target.value = ''; if (list.length) load(list, folder); };
+    $(input).onchange = e => { const list = Files.fromInput(e.target.files); e.target.value = ''; if (list.length) load(list); };
   }
   const onTitle = () => document.body.dataset.screen === 'title';
   const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
   addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); if (onTitle()) document.body.classList.add('drag'); });
   addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
-  addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('drag'); if (onTitle()) load(Files.fromDrop(e.dataTransfer), false); });
+  addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('drag'); if (onTitle()) load(Files.fromDrop(e.dataTransfer)); });
 
   async function init() {
     box.value = store.text;
-    const old = await keep.get('library');
-    if (old?.files?.length) { lib = old; box.value = lib.files[lib.sel].text; }
+    lib = Shelf.upgrade(await keep.get('library'));
+    if (lib) box.value = lib.files[lib.sel].text;
     drawLib();
     ready = analyze();
   }
 
-  Dopa.Source = { init, prepare, changed, Stream, split };
+  // ゲームからタイトルへ戻ったとき。打ったぶんだけ、しおりが進んでいる
+  const refresh = () => { drawLib(); drawStart(); };
+
+  Dopa.Source = { init, prepare, changed, refresh, bookmark, Stream };
 })();

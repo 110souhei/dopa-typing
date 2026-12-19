@@ -208,14 +208,16 @@
   Dopa.HEAT = { min: -3, max: 5, count: 0.2, dmg: 0.15, xp: 0.2, atk: 0.1 };
 
   // ---- 対戦 ----
-  // 妨害：取った瞬間に相手へ届く。all は全員、ないものは1人だけ。sec は続く秒数
+  // 妨害：強化カードのおまけ。そのカードを取った瞬間に相手へ届く。all は全員、ないものは1人だけ。sec は続く秒数
   Dopa.JAMS = {
-    drunk: { name: '酩酊', icon: '酔', all: true, sec: 13, desc: '相手の画面がゆがむ。自分のほうが速く打っているほど、大きくゆがむ' },
-    dark: { name: '暗闇', icon: '闇', all: true, sec: 13, desc: '相手の敵と文章が見えにくくなる。自分の正確さが高いほど、暗くなる' },
-    dream: { name: '夢見がち', icon: '夢', all: true, sec: 0, desc: '相手の次のアイテム選びで、カードの表示がうそになることがある' },
-    lies: { name: '嘘八百', icon: '嘘', sec: 26, desc: '相手のオウムが、うそとどうでもいい話ばかりするようになる' },
-    tiger: { name: '金のトラ', icon: '虎', sec: 21, desc: '相手の背後に金のトラが降りてきて、ねぎらいながら降参をすすめる' },
-    mirror: { name: 'リフレクター', icon: '鏡', sec: 0, self: true, desc: '次に自分が受ける妨害を、かけてきた相手にそのまま返す' },
+    drunk: { name: '酩酊', icon: '酔', all: true, sec: 20, note: '全員の画面がゆがむ', desc: '相手の画面がゆがむ。自分のほうが速く打っているほど、大きくゆがむ' },
+    dark: { name: '暗闇', icon: '闇', all: true, sec: 18, note: '全員の次の文字が見えにくい', desc: '相手が次に打つ文字が、墨にまぎれて見えにくくなる。自分の正確さが高いほど、見えにくい' },
+    flip: { name: '線対称', icon: '反', all: true, sec: 15, note: '全員の画面が左右に反転', desc: '相手の画面が、鏡にうつしたように左右反対になる' },
+    turn: { name: '点対称', icon: '逆', all: true, sec: 12, note: '全員の画面が上下左右に反転', desc: '相手の画面が半回転して、上下も左右もさかさまになる' },
+    dream: { name: '夢見がち', icon: '夢', all: true, sec: 0, uses: 2, note: '全員のカードの表示がうそに', desc: '相手の次の2回のアイテム選びで、カードの表示がうそだらけになる' },
+    lies: { name: '嘘八百', icon: '嘘', sec: 40, note: '1人のオウムがうそばかり', desc: '相手のオウムがうそばかり話し、うその知らせも画面に大きく出る' },
+    tiger: { name: '金のトラ', icon: '虎', sec: 62, note: '1人に降参をすすめつづける', desc: '相手の背後に金のトラが降りてきて、ねぎらいながら、降参のしかたを何度もていねいに教える' },
+    mirror: { name: 'リフレクター', icon: '鏡', sec: 0, self: true, note: '次の妨害をはね返す', desc: '次に自分が受ける妨害を、かけてきた相手にそのまま返す' },
   };
   // プレイヤーカラー。自然に出る敵は灰色なので、色つきの敵は「だれかから来た敵」と分かる
   Dopa.RIVALS = [['赤', '#ff4b4b'], ['青', '#4f8dff'], ['黄', '#ffd92e'], ['緑', '#3ddc6a'], ['桃', '#ff7ac8'], ['水', '#35e0e8'], ['橙', '#ff9330'], ['白', '#f5f2ea']];
@@ -229,19 +231,21 @@
     rewind: 0.25,    // ストップウォッチが1秒ごとに巻き戻る秒数
     gray: '#8f889e',
     // カードの種類ごとの出やすさ。この中ではどれも同じ確率で、育て方には左右されない
-    deck: { weapon: 32, passive: 24, jam: 26, special: 14, mood: 4 },
+    deck: { weapon: 42, passive: 32, special: 20, mood: 6 },
+    omake: 0.45,     // カードに、おまけの妨害が付く確率。相手が4人以上なら、届く量が増えすぎないように下げる
+    daze: [0.9, 0.8], // 妨害を受けているCPUの、打つ速さと倒す速さ（倍）
   };
   // 対戦のCPUの強さ：[名前, 腕前の下限, 上限]。auto は人のスコアを追いかけて、接戦にする
-  Dopa.VS.cpu = { auto: ['おまかせ', 0, 0.3], weak: ['よわい', -0.45, -0.2], normal: ['ふつう', 0.15, 0.45], strong: ['つよい', 0.7, 1] };
-  // CPUの性格。pace 打つ速さ、miss ミスの多さ、jam レベルアップで妨害を選ぶ確率、kill 倒す速さ、tough 打たれ強さ、hide 狙われにくさ
+  Dopa.VS.cpu = { auto: ['おまかせ', 0, 0.3], weak: ['よわい', -0.5, -0.3], normal: ['ふつう', 0.15, 0.45], strong: ['つよい', 0.8, 1.1] };
+  // CPUの性格。pace 打つ速さ、miss ミスの多さ、jam 取ったカードに妨害が付いている確率、kill 倒す速さ、tough 打たれ強さ、hide 狙われにくさ
   Dopa.CPUS = [
-    { name: 'コピペ太', note: 'ふつう', pace: 1, miss: 1, jam: 0.2, kill: 1, tough: 1, hide: 0 },
-    { name: 'フォン子', note: '速い', pace: 1.35, miss: 3, jam: 0.2, kill: 1.05, tough: 0.9, hide: 0 },
-    { name: 'タブ之助', note: 'がんじょう', pace: 0.85, miss: 1, jam: 0.15, kill: 0.92, tough: 1.9, hide: 0 },
+    { name: 'コピペ太', note: 'ふつう', pace: 1, miss: 1, jam: 0.25, kill: 1, tough: 1, hide: 0 },
+    { name: 'フォン子', note: '速い', pace: 1.35, miss: 3, jam: 0.25, kill: 1.05, tough: 0.9, hide: 0 },
+    { name: 'タブ之助', note: 'がんじょう', pace: 0.85, miss: 1, jam: 0.2, kill: 0.92, tough: 1.9, hide: 0 },
     { name: 'シフト丸', note: '妨害ずき', pace: 1, miss: 1, jam: 0.5, kill: 0.92, tough: 1, hide: 0 },
-    { name: 'カナ美', note: '正確', pace: 0.9, miss: 0.15, jam: 0.2, kill: 1.02, tough: 1.1, hide: 0 },
-    { name: 'エンター坊', note: '攻撃的', pace: 1.15, miss: 1.6, jam: 0.2, kill: 1.12, tough: 0.6, hide: 0 },
-    { name: 'デリ男', note: 'かくれ上手', pace: 1, miss: 1, jam: 0.2, kill: 0.96, tough: 1, hide: 1 },
+    { name: 'カナ美', note: '正確', pace: 0.9, miss: 0.15, jam: 0.25, kill: 1.02, tough: 1.1, hide: 0 },
+    { name: 'エンター坊', note: '攻撃的', pace: 1.15, miss: 1.6, jam: 0.25, kill: 1.12, tough: 0.6, hide: 0 },
+    { name: 'デリ男', note: 'かくれ上手', pace: 1, miss: 1, jam: 0.25, kill: 0.96, tough: 1, hide: 1 },
   ];
   Dopa.SOLO_STEP = 0.5;  // 一本槍：Lv5を超えたぶん、1Lvごとに増える威力
   Dopa.JACKPOT = 0.15;    // 宝箱が大当たり（2つ選べる）になる確率
