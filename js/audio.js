@@ -134,6 +134,14 @@
     loop(k) { if (gate('loop', 0.4)) { tone(70, 0.7, { type: 'sine', g: 0.4, to: 32 }); (k > 0.5 ? [0, 4, 7, 11, 12, 16, 19, 24] : [0, 7, 12]).forEach((s, i) => tone(hz(69 + s), 0.4, { g: 0.12, at: i * 0.06, type: 'triangle' })); } },
     dead() { if (gate('dead', 1)) { [0, -2, -5, -9, -12].forEach((s, i) => tone(hz(62 + s), 0.5, { g: 0.16, at: i * 0.17, type: 'sawtooth', bus: shaper })); noise(1.2, { g: 0.22, f: 900, to: 60, type: 'lowpass' }); } },
     clear() { if (gate('clear', 1)) [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((s, i) => tone(hz(60 + s), 0.6, { g: 0.15, at: i * 0.11, type: 'square' })); },
+    parrot(n, wild) { // ピーチクしゃべる声
+      if (!gate('parrot', 0.2)) return;
+      for (let i = 0; i < Math.min(7, 2 + n / 6); i++) { const f = (wild ? 700 : 1150) + Math.random() * 620; tone(f, 0.075, { type: 'sawtooth', g: 0.05, at: i * 0.1, to: f * (Math.random() < 0.5 ? 1.5 : 0.72) }); tone(f * 2, 0.05, { type: 'square', g: 0.016, at: i * 0.1 }); }
+    },
+    jam() { if (gate('jam', 0.3)) { [0, -1, -5, -6].forEach((s, i) => tone(hz(70 + s), 0.3, { type: 'sawtooth', g: 0.12, at: i * 0.09, bus: shaper })); noise(0.5, { g: 0.16, f: 3000, to: 300 }); } },
+    thaw() { if (gate('thaw', 0.2)) { tone(1900, 0.06, { type: 'square', g: 0.14 }); tone(1900, 0.06, { type: 'square', g: 0.14, at: 0.13 }); tone(300, 0.4, { type: 'sawtooth', g: 0.12, at: 0.26, to: 90, bus: shaper }); } },
+    count(last) { if (gate('count', 0.2)) tone(hz(last ? 86 : 74), last ? 0.5 : 0.16, { type: 'square', g: 0.16 }); },
+    ko() { if (gate('ko', 0.3)) { noise(0.3, { g: 0.3, f: 800, to: 90, type: 'lowpass' }); [0, 7, 12, 16, 19].forEach((s, i) => tone(hz(72 + s), 0.3, { g: 0.13, at: 0.05 + i * 0.05, type: 'square' })); } },
     ui() { if (gate('ui', 0.03)) tone(hz(76), 0.06, { g: 0.08, type: 'triangle' }); },
   };
   let gemStep = 0, gemAt = 0;
@@ -163,8 +171,24 @@
     if (fever && s % 4 === 0) tone(hz(root + 36 + [0, 3, 7, 10][(n / 4) % 4]), 0.2, { type: 'square', g: 0.1, at: at0, bus: b });
   }
 
+  // 金のトラ：雲の上のような和音と、鈴の音。sec 秒つづき、そのあいだ BGM は遠くなる
+  let holy = [];
+  function tiger(sec) {
+    if (!ctx || ctx.state !== 'running') return;
+    hush();
+    const bus = ctx.createGain(), t = ctx.currentTime, beat = sec / 6;
+    bus.gain.setValueAtTime(0, t); bus.gain.linearRampToValueAtTime(1, t + 1.5); bus.gain.setValueAtTime(1, t + sec - 2); bus.gain.linearRampToValueAtTime(0, t + sec);
+    bus.connect(seBus); holy.push(bus); duckT = t + sec;
+    [[48, 64, 67, 72, 76], [53, 65, 69, 72, 77], [55, 62, 67, 71, 79], [57, 64, 69, 72, 76], [53, 65, 69, 72, 81], [48, 64, 67, 72, 84]].forEach((chord, i) => {
+      chord.forEach((m, k) => { for (const d of [-0.07, 0.06]) tone(hz(m + d), beat * 1.25, { type: k ? 'triangle' : 'sine', g: k ? 0.055 : 0.16, at: i * beat, attack: beat * 0.35, bus }); });
+      for (let n = 0; n < 8; n++) tone(hz(chord[1 + (n % 4)] + 12 + 12 * (n > 3)), 0.9, { type: 'sine', g: 0.05, at: i * beat + n * beat / 8, bus });
+    });
+    noise(sec, { g: 0.025, f: 6200, to: 5200, q: 0.5, bus });
+  }
+  const hush = () => { for (const b of holy) b.disconnect(); holy = []; };
+
   Dopa.Audio = {
-    init, setVolume, sfx,
+    init, setVolume, sfx, tiger, hush,
     startBgm() { if (!ctx || timer) return; step = 0; nextT = ctx.currentTime + 0.08; timer = setInterval(schedule, 30); },
     stopBgm() { clearInterval(timer); timer = null; },
     // energy: 0〜1。fever 中は全部鳴る

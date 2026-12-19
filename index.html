@@ -7,7 +7,7 @@
 <title>ドパタイピング</title>
 <meta name="description" content="打った文字が弾になるタイピングゲーム。好きな文章やフォルダを渡して、文字化けの群れから生き残れ。">
 <meta property="og:title" content="ドパタイピング">
-<meta property="og:description" content="打った文字が弾になるタイピングゲーム。好きな文章で遊べます。">
+<meta property="og:description" content="打った文字が弾になるタイピングゲーム。好きな文章で遊べます。みんなで対戦もできます。">
 <meta property="og:type" content="website">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/font.css">
@@ -37,8 +37,14 @@
     <div><dt>撃破</dt><dd id="h-kills">0</dd></div>
     <div><dt>正確率</dt><dd id="h-acc">100%</dd></div>
     <div><dt>周回</dt><dd id="h-loop">1</dd></div>
+    <div id="rivals"></div>
   </dl>
 </div>
+<!-- 対戦中だけの表示 -->
+<div id="parrot" aria-live="polite" hidden></div>
+<div id="down" role="status" hidden><p></p><b></b><small>待っているあいだは、敵も妨害も届きません</small></div>
+<div id="hold" hidden><i></i><div><b></b><small></small></div><kbd>Esc</kbd><span>選ばずに戻る</span></div>
+<div id="tiger" hidden><p></p><button type="button">降参する</button></div>
 <div id="banner" aria-hidden="true"></div>
 <div id="toast" role="status"></div>
 
@@ -86,6 +92,7 @@
     </section>
     <aside>
       <button type="button" id="start"><b>はじめる</b><kbd>Ctrl + Enter</kbd></button>
+      <button type="button" id="vs-open"><b>みんなで対戦</b><span>1〜8人</span></button>
       <fieldset id="diff"><legend>難易度</legend></fieldset>
       <fieldset class="opts"><legend>打ち方</legend>
         <label><input type="checkbox" data-opt="punct"> 句読点・記号も打つ</label>
@@ -159,6 +166,49 @@
   </div>
 </section>
 
+<!-- 対戦：部屋 -->
+<main id="versus" class="screen">
+  <header><h2>みんなで対戦</h2><p>倒した敵が、相手の画面へ飛んでいく。<br>時間内にいちばん高いスコアを取った人の勝ち。</p><button type="button" id="vs-back">タイトルへ戻る</button></header>
+  <div id="vs-out">
+    <label class="field">あなたの名前<input id="vs-name" maxlength="10" autocomplete="nickname" spellcheck="false" placeholder="10文字まで"></label>
+    <div class="ways">
+      <section><h3>友だちを呼ぶ</h3><p>部屋を作ると、5文字のコードが出ます。それを相手に伝えてください。CPUも混ぜられます。</p><button type="button" id="vs-host" class="big">部屋をつくる</button></section>
+      <form id="vs-join"><h3>呼ばれた</h3><label for="vs-join-code">教えてもらったコードを入れてください。</label><input id="vs-join-code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC23"><button class="big">部屋に入る</button></form>
+      <section><h3>ひとりで遊ぶ</h3><p>CPUが相手です。ネットにつながっていなくても遊べます。</p><button type="button" id="vs-solo" class="big">CPUと対戦</button></section>
+    </div>
+    <p class="fine">友だちと遊ぶときは、ブラウザどうしを直接つなぎます。そのため、部屋に入った人のあいだでIPアドレスが伝わります。知っている人と遊んでください。</p>
+    <p id="vs-state" role="status"></p>
+  </div>
+  <div id="vs-in" hidden>
+    <section class="invite"><div id="vs-invite"><h3>部屋のコード</h3><div id="vs-code"></div><button type="button" id="vs-copy">招待リンクをコピー</button></div>
+      <h3>時間</h3><div id="vs-min" class="pick"></div>
+      <div id="vs-power"><h3>CPUの強さ</h3><div id="vs-skill" class="pick"></div></div>
+      <h3>打つ文章</h3><div id="vs-text" class="pick"></div><p id="vs-note"></p>
+    </section>
+    <section class="party"><h3>参加者</h3><ul id="vs-seats"></ul>
+      <div class="go"><button type="button" id="vs-cpu">CPUを加える</button><button type="button" id="vs-go" class="big">対戦をはじめる</button></div><p id="vs-wait" role="status"></p>
+    </section>
+  </div>
+</main>
+
+<section id="menu" class="screen over" aria-label="対戦中のメニュー">
+  <h2>メニュー</h2>
+  <p class="sub">対戦は止まりません。敵は動き続けています</p>
+  <div class="menu"><button type="button" id="vs-resume"><kbd>Esc</kbd> 続ける</button><button type="button" id="vs-giveup">降参する</button></div>
+  <div class="vols">
+    <label>効果音 <input type="range" min="0" max="1" step="0.05" data-vol="se"></label>
+    <label>BGM <input type="range" min="0" max="1" step="0.05" data-vol="bgm"></label>
+  </div>
+</section>
+
+<section id="standing" class="screen over" aria-label="対戦の結果">
+  <h2></h2>
+  <p class="sub"></p>
+  <table></table>
+  <p id="st-wait" hidden>親が部屋に戻ると、つぎの対戦に進めます</p>
+  <div class="menu"><button type="button" id="st-again">部屋に戻って、もう一戦</button><button type="button" id="st-leave">部屋を出る</button></div>
+</section>
+
 <section id="dex" class="screen over" aria-label="アイテム図鑑">
   <div class="dex-head"><h2>アイテム図鑑</h2><p class="sub"></p><button type="button" id="dex-close"><kbd>Esc</kbd> とじる</button></div>
   <div class="dex-body"><div class="dex-cols"></div><div class="dex-detail"></div></div>
@@ -170,6 +220,10 @@
 <script src="js/passages.js"></script>
 <script src="js/data.js"></script>
 <script src="js/world.js"></script>
+<script src="js/versus.js"></script>
+<script src="js/room.js"></script>
+<script src="js/net.js"></script>
+<script src="js/art.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/render.js"></script>
 <script src="js/ui.js"></script>
@@ -177,6 +231,9 @@
 <script src="js/source.js"></script>
 <script src="js/preview.js"></script>
 <script src="js/items.js"></script>
+<script src="js/parrot.js"></script>
+<script src="js/jams.js"></script>
 <script src="js/main.js"></script>
+<script src="js/party.js"></script>
 </body>
 </html>

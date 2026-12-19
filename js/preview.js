@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { World, Renderer, WEAPONS, PASSIVES, SPECIALS, UNIONS, LINES, RANK_AT, RANK_NAME, MAX_LV, UI: { el } } = Dopa;
+  const { World, Renderer, WEAPONS, PASSIVES, SPECIALS, MOODS, JAMS, UNIONS, LINES, RANK_AT, RANK_NAME, MAX_LV, UI: { el } } = Dopa;
   const TAU = Math.PI * 2, FONT = '700 13px "BIZ UDPGothic","Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif';
 
   // rate: 1秒あたりの打鍵数。tough: 的の硬さ（1発の威力の何倍か）。near/far: 的を置く距離。span: 縦に見える広さ
@@ -216,10 +216,90 @@
     }
   }
 
+  // ---- 妨害・敵の勢い・対戦用アイテム：1枚の絵で見せる ----
+  class Skit {
+    constructor(w, h, id) { this.cv = canvas(w, h); const d = Math.min(globalThis.devicePixelRatio || 1, 2); this.cv.width = w * d; this.cv.height = h * d; Object.assign(this, { w, h, d, id, t: 0 }); }
+    tick(dt) {
+      const g = this.cv.getContext('2d'), { w, h, id } = this, t = (this.t += dt), cx = w / 2, cy = h / 2, INK = '#0b0a10', YEL = '#f4ff3a', RED = '#ff5252', BLUE = '#4f8dff', G = '#8f889e', TXT = '#f5f2ea';
+      const ease = k => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+      g.setTransform(this.d, 0, 0, this.d, 0, 0); g.globalAlpha = 1; g.fillStyle = INK; g.fillRect(0, 0, w, h);
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+      const say = (s, x, y, c = TXT, z = 13) => { g.font = FONT.replace('13px', z + 'px'); g.fillStyle = c; g.fillText(s, x, y); };
+      const key = (x, y, z, c, s = '') => { g.fillStyle = '#4d4a2a'; g.beginPath(); g.roundRect(x - z / 2 - 1, y - z / 2 + 3, z + 2, z, z * 0.2); g.fill(); g.fillStyle = c; g.beginPath(); g.roundRect(x - z / 2, y - z / 2 - 1, z, z - 1, z * 0.18); g.fill(); if (s) say(s, x, y, INK, z * 0.62); };
+      const foe = (x, y, r, c = G, fill = false) => { g.beginPath(); for (let i = 0; i < 6; i++) g.lineTo(x + Math.cos(i * TAU / 6 - 1.57) * r, y + Math.sin(i * TAU / 6 - 1.57) * r); g.closePath(); g.fillStyle = '#17101c'; g.fill(); if (fill) { g.globalAlpha = 0.5; g.fillStyle = c; g.fill(); g.globalAlpha = 1; } g.strokeStyle = c; g.lineWidth = 2; g.stroke(); };
+      const heart = (x, y, k, wd = 40) => { g.fillStyle = '#332d3e'; g.fillRect(x - wd / 2, y, wd, 6); g.fillStyle = k < 0.35 ? RED : '#2fd45f'; g.fillRect(x - wd / 2, y, wd * k, 6); };
+      const ring = (x, y, r, n, from, gone = 1) => { for (let i = 0; i < n; i++) { const a = i * 2.4 + 0.4, k = (t * 0.22 + i / n) % 1; foe(x + Math.cos(a) * (r - (r - from) * k) * (w / h) * 0.72, y + Math.sin(a) * (r - (r - from) * k) * 0.8, 7 * gone); } };
+      switch (id) {
+        case 'drunk': { // 文章が波打つ
+          const s = [...'あれ…文字がゆれる'], k = 0.3 + 0.7 * Math.abs(Math.sin(t * 0.7));
+          s.forEach((c, i) => { g.save(); g.translate(cx + (i - (s.length - 1) / 2) * 24 + Math.sin(t * 2 + i) * 6 * k, cy + Math.sin(t * 3 + i * 0.8) * 20 * k); g.rotate(Math.sin(t * 2.2 + i) * 0.4 * k); say(c, 0, 0, i % 3 ? TXT : '#ffb0c8', 22); g.restore(); });
+          break;
+        }
+        case 'dark': {
+          for (let i = 0; i < 9; i++) foe(cx + Math.cos(i * 2.4) * (40 + i * 9), cy + Math.sin(i * 2.4) * 36, 8);
+          key(cx, cy, 24, YEL, 'K');
+          const r = 120 - 88 * ease((t % 3.4) / 1.2) * (t % 3.4 > 2.9 ? 1 - ease((t % 3.4 - 2.9) / 0.5) : 1), v = g.createRadialGradient(cx, cy, r * 0.4, cx, cy, r); v.addColorStop(0, 'rgba(3,2,6,0)'); v.addColorStop(1, 'rgba(3,2,6,.97)'); g.fillStyle = v; g.fillRect(0, 0, w, h);
+          break;
+        }
+        case 'dream': { // めくると、別のカード
+          const c = t % 2.8, k = c < 1.1 ? 0 : c < 1.5 ? (c - 1.1) / 0.4 : 1, sx = Math.abs(Math.cos(k * Math.PI)), real = k > 0.5;
+          g.save(); g.translate(cx, cy - 6); g.scale(Math.max(0.04, sx), 1); g.fillStyle = real ? '#3a1020' : '#453804'; g.strokeStyle = real ? RED : '#ffd84a'; g.lineWidth = 3; g.beginPath(); g.roundRect(-27, -34, 54, 68, 7); g.fill(); g.stroke(); say(real ? '薄' : '極', 0, 0, real ? '#ff9a9a' : '#ffd84a', 34); g.restore();
+          say(real ? 'じつは、ちがうカード' : '強そうなカード…？', cx, h - 12, '#c9c3d2', 12);
+          break;
+        }
+        case 'lies': {
+          const n = Math.floor(t / 1.1) % 4, lines = ['のこり3秒！', 'ボスが3体くる！', 'キミの点数、半分！', 'オヤツの時間だよ！'], k = Math.min(1, (t % 1.1) * 7);
+          g.save(); g.translate(42, cy + 4); g.scale(0.4, 0.4); Dopa.Art.parrot(g, t, { talk: Math.abs(Math.sin(t * 17)), mood: 'lie' }); g.restore();
+          g.font = FONT.replace('13px', '14px'); const bw = Math.min(w - 88, g.measureText(lines[n]).width + 20);
+          g.fillStyle = TXT; g.beginPath(); g.roundRect(80, cy - 16 * k, bw, 32 * k, 8); g.fill(); g.beginPath(); g.moveTo(82, cy - 4); g.lineTo(72, cy + 3); g.lineTo(82, cy + 7); g.fill(); if (k === 1) say(lines[n], 80 + bw / 2, cy, INK, 14);
+          break;
+        }
+        case 'tiger': {
+          const k = ease(t / 1), z = h / 250;
+          g.save(); g.translate(cx, cy + 8 + (1 - k) * 60); g.scale(z, z); Dopa.Art.halo(g, t, 1); Dopa.Art.tiger(g, t, { open: Math.max(0, Math.sin(t * 6)) * 0.8 * (t % 4 < 2 ? 1 : 0) }); g.restore();
+          break;
+        }
+        case 'mirror': { // 飛んできた妨害が、はね返る
+          const c = t % 2, go = c < 0.8 ? c / 0.8 : 1, back = c > 0.8 ? (c - 0.8) / 0.8 : 0, x = w - 34 + (cx - 18 - w + 34) * (go - back), y = cy - 6;
+          key(34, y, 30, YEL, 'K'); key(w - 22, y, 24, BLUE);
+          g.strokeStyle = '#e9f4ff'; g.lineWidth = c > 0.75 && c < 1 ? 8 : 4; g.beginPath(); g.arc(34, y, cx - 62, -0.7, 0.7); g.stroke();
+          if (c < 1.62) { g.fillStyle = RED; g.beginPath(); for (let i = 0; i < 16; i++) { const r = i % 2 ? 10 : 15; g.lineTo(x + Math.cos(i * TAU / 16) * r, y + Math.sin(i * TAU / 16) * r); } g.fill(); say('闇', x, y, INK, 13); }
+          say('妨害を、そのまま返す', cx, h - 12, '#c9c3d2', 12);
+          break;
+        }
+        case 'watch': { // 止まっているあいだだけ、敵が動かない
+          const c = t % 5, still = c > 1 && c < 4, move = c < 1 ? c : c > 4 ? c - 3 : 1;
+          for (let i = 0; i < 8; i++) { const a = i * 0.83 + 0.3, r = 100 - ((move * 22 + i * 11) % 60); foe(cx + Math.cos(a) * r * 1.05, cy + Math.sin(a) * r * 0.5, 8, still ? '#9fe8ff' : G); }
+          g.fillStyle = '#17131f'; g.strokeStyle = still ? '#9fe8ff' : '#8f8899'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, 25, 0, TAU); g.fill(); g.stroke(); g.fillStyle = g.strokeStyle; g.fillRect(cx - 4, cy - 35, 8, 8);
+          if (still) { g.fillStyle = 'rgba(159,232,255,.4)'; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, 20, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - (c - 1) / 3)); g.fill(); }
+          say(still ? String(Math.ceil(4 - c)) : '▶', cx, cy, TXT, 18);
+          break;
+        }
+        case 'finish': {
+          [[cx - 62, 1], [cx + 62, 0.2]].forEach(([x, hp]) => { key(x, cy + 2, 28, hp < 0.5 ? RED : BLUE); heart(x, cy + 26, hp); });
+          for (let i = 0; i < 6; i++) { const k = (t * 0.7 + i / 6) % 1, to = i % 6 ? cx + 62 : cx - 62; foe(cx + (to - cx) * ease(k), 10 + (cy - 16) * k, 6, YEL, true); }
+          break;
+        }
+        case 'hide': case 'lure': {
+          const come = id === 'lure', xs = [cx - 76, cx, cx + 76];
+          xs.forEach((x, i) => { g.globalAlpha = i === 1 && !come ? 0.35 : 1; key(x, h - 26, 26, i === 1 ? YEL : '#8f889e', i === 1 ? '自' : ''); g.globalAlpha = 1; });
+          for (let i = 0; i < 7; i++) { const k = (t * 0.6 + i / 7) % 1, to = xs[come ? (i % 7 === 3 ? 0 : 1) : i % 2 ? 0 : 2]; foe(cx + (i - 3) * 22 + (to - cx - (i - 3) * 22) * ease(k), 10 + (h - 52) * k, 6, RED, true); }
+          break;
+        }
+        case 'taunt': case 'calm': {
+          const up = id === 'taunt', half = w / 2;
+          [[half / 2, 6, 'いま'], [half * 1.5, up ? 11 : 3, '取ると']].forEach(([x, n, name], i) => { g.save(); g.beginPath(); g.rect(i * half, 0, half, h); g.clip(); for (let j = 0; j < n; j++) { const a = j * 2.4 + 0.4, k = (t * (i && up ? 0.34 : i ? 0.16 : 0.22) + j / n) % 1, r = 62 - 42 * k; foe(x + Math.cos(a) * r, cy + 6 + Math.sin(a) * r * 0.72, i && up ? 8.5 : i ? 6 : 7, i && up ? RED : G); } key(x, cy + 6, 22, YEL); g.restore(); say(name, i * half + 26, 11, i ? '#ddd7e6' : '#c9c3d2', 12); });
+          g.fillStyle = '#3a3347'; g.fillRect(half - 1, 0, 2, h);
+          break;
+        }
+      }
+    }
+  }
+
   // ---- 部品の組み立て ----
   let live = [];
   const view = (w, h, spec) => {
-    const v = spec.scene ? new Scene(w, h, spec.scene, spec.n, spec.world) : spec.gauge ? new Gauge(w, h, spec.gauge, spec.lv) : new Field(w, h, spec);
+    const v = spec.skit ? new Skit(w, h, spec.skit) : spec.scene ? new Scene(w, h, spec.scene, spec.n, spec.world) : spec.gauge ? new Gauge(w, h, spec.gauge, spec.lv) : new Field(w, h, spec);
     if (spec.full) v.full = true;
     live.push(v);
     return v.cv;
@@ -254,12 +334,14 @@
     }
     if (c.type === 'evolve') { const lv = Math.max(MAX_LV, w.weapons[c.id] || 0), ref = { lv, k: 1.4 }, fix = w.st; return pair(half, height, { id: c.id, lv, ref, fix }, { id: c.id, lv, evo: c.line, ref, fix }, `いま Lv${lv}`, '進化すると'); }
     if (c.type === 'union') return unionPair(c.id, half, height, w.st, Math.max(...UNIONS[c.id].of.map(id => w.weapons[id])));
+    if (c.type === 'jam' || c.type === 'mood' || SPECIALS[c.id]?.vs) return single(width, height, { skit: c.id });
     if (c.type === 'special') return c.id === 'color' ? pair(half, height, shotWith(c.lv - 1, w), shotWith(c.lv, w), 'いま', '取ると') : single(width, height, { scene: c.id, n: c.lv, world: w });
     return null;
   }
   // 図鑑用。Lv1 と Lv5 を並べる
   function forDex(id, width, height = 130) {
     const half = Math.floor((width - 6) / 2);
+    if (JAMS[id] || MOODS[id] || SPECIALS[id]?.vs) return single(width, height, { skit: id });
     if (SPECIALS[id]) return id === 'color' ? pair(half, height, shotWith(0), shotWith(1), 'なし', '取ると') : single(width, height, { scene: id, n: 1 });
     if (PASSIVES[id]) return pair(half, height, passiveSpec(id, 1), passiveSpec(id, 5), 'Lv1', 'Lv5');
     const ref = { lv: 3 }, fix = PLAIN;

@@ -117,7 +117,7 @@
     }
     enemySprite(e, frame, white) {
       const k = ENEMIES[e.kind];
-      return this.sprite(`e${e.kind}${e.glyph}${e.color}${frame}${white ? 'w' : ''}${e.r}${e.ar >= HARD ? 'A' : ''}${e.mr >= HARD ? 'M' : ''}`, e.r * (e.ar >= HARD || e.mr >= HARD ? 2.9 : 2) + 44, g => {
+      return this.sprite(`e${e.kind}${e.glyph}${e.color}${frame}${white ? 'w' : ''}${e.r}${e.from ? 'F' : ''}${e.ar >= HARD ? 'A' : ''}${e.mr >= HARD ? 'M' : ''}`, e.r * (e.ar >= HARD || e.mr >= HARD ? 2.9 : 2) + 44, g => {
         const r = e.r, c = white ? '#fff' : e.color;
         if (e.kind === 'shot') {
           g.shadowColor = c; g.shadowBlur = 14 * this.px;
@@ -128,6 +128,7 @@
         g.shadowColor = c; g.shadowBlur = 16 * this.px;
         this.poly(g, r, k.sides);
         g.fillStyle = white ? '#fff' : '#17101c'; g.fill();
+        if (e.from && !white) { g.globalAlpha = 0.5; g.fillStyle = c; g.fill(); g.globalAlpha = 1; } // 対戦：だれかから来た敵は、その人の色で塗る
         g.lineWidth = e.boss ? 5 : 2.6; g.strokeStyle = c; g.stroke();
         g.shadowBlur = 0;
         if (e.boss) { this.poly(g, r * 0.82, k.sides, 0); g.lineWidth = 1.5; g.globalAlpha = 0.6; g.stroke(); g.globalAlpha = 1; }
@@ -247,6 +248,8 @@
         case 'comboMark': this.ring(0, 0, 150, tierColor(a, this.time), 0.4, 8, 30); break;
         case 'boss': this.quake(12); break;
         case 'guard': this.ring(0, 0, 90, '#9fe8ff', 0.3, 5, 34); break;
+        case 'down': this.flash = this.calm ? 0.15 : 0.45; this.quake(20); this.ring(0, 0, 700, '#ff5d3a', 0.9, 22); this.burst(0, 0, '#ff5d3a', 80, 2.4); break;
+        case 'back': this.ring(0, 0, 420, HP, 0.7, 16); this.burst(0, 0, HP, 50, 2); break;
       }
     }
 
@@ -266,7 +269,9 @@
       g.setTransform(this.px, 0, 0, this.px, (this.cx + sx) * this.dpr, (this.cy + sy) * this.dpr);
       g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineCap = 'round';
       if (!w) { this.drawFx(dt); return; }
+      this.backdrop?.(g, this);
 
+      if (w.state === 'down') { this.drawGems(w, t); this.drawFx(dt); if (!this.mini) this.drawOverlay(w, t); return; } // やられて待っているあいだは、自機も敵もいない
       if (w.fever > 0) this.drawRays(t, Math.min(1, w.fever));
       if (w.weapons.frost) for (const [x, y, r] of w.zones.length ? w.zones : [[0, 0, w.weapon('frost').r * w.s.area]]) {
         g.fillStyle = 'rgba(90,169,255,.09)'; g.strokeStyle = 'rgba(90,169,255,.6)'; g.lineWidth = 2;

@@ -443,3 +443,114 @@ test('本棚の増設：攻撃もステータスも1枠ずつ増える。一本�
   w.goSolo(['ram']);
   assert.deepEqual([w.slots('atk'), w.slots('sts')], [1, 6]);
 });
+
+// ---------- 敵の勢い（挑発・穏便） ----------
+const { MOODS, JAMS, HEAT, VS } = Dopa;
+const mood = (w, id) => w.apply({ type: 'mood', id });
+test('挑発は敵の量・攻撃と、経験値・攻撃力を上げ、穏便はちょうど打ち消す', () => {
+  const w = quiet(), before = { ...w.mood }, { ad, ap, xp } = { ...w.st, xp: w.s.xp };
+  mood(w, 'taunt'); mood(w, 'taunt');
+  assert.equal(w.heat, 2);
+  near(w.mood.count, 1 + HEAT.count * 2); near(w.mood.dmg, 1 + HEAT.dmg * 2); near(w.s.xp, xp * (1 + HEAT.xp * 2));
+  assert.ok(w.st.ad > ad && w.st.ap > ap);
+  mood(w, 'calm'); mood(w, 'calm');
+  assert.deepEqual(w.mood, before); near(w.st.ad, ad); near(w.st.ap, ap); near(w.s.xp, xp);
+  mood(w, 'calm');
+  assert.ok(w.mood.count < 1 && w.mood.dmg < 1 && w.s.xp < xp && w.st.ad < ad);
+});
+
+test('敵の勢いには上限と下限があり、そこで候補から消える', () => {
+  const w = quiet(), ids = () => w.moods().map(c => c.id).sort().join();
+  assert.equal(ids(), 'calm,taunt');
+  for (let i = 0; i < 20; i++) mood(w, 'taunt');
+  assert.equal(w.heat, HEAT.max); assert.equal(ids(), 'calm');
+  for (let i = 0; i < 20; i++) mood(w, 'calm');
+  assert.equal(w.heat, HEAT.min); assert.equal(ids(), 'taunt');
+  assert.ok(w.mood.count > 0 && w.mood.dmg > 0 && w.mood.xp > 0);
+});
+
+test('敵の勢いは、実際に受けるダメージにも効く', () => {
+  const hurt = n => { const w = quiet({}, { practice: false }); for (let i = 0; i < Math.abs(n); i++) mood(w, n > 0 ? 'taunt' : 'calm'); const hp = w.hp; dummy(w, 5, 0, { dmg: 20 }); step(w, 0.1); return hp - w.hp; };
+  const [calm, even, hot] = [hurt(-3), hurt(0), hurt(5)];
+  assert.ok(calm > 0 && calm < even && even < hot, `${calm} ${even} ${hot}`);
+});
+
+// ---------- 対戦 ----------
+const versus = (over = {}) => quiet(over, { versus: true, practice: false, difficulty: 'auto' });
+test('ソロには、妨害と対戦用の特別強化が出ない。挑発と穏便は出る', () => {
+  const w = new World(), seen = new Set();
+  w.apply({ type: 'weapon', id: 'bolt', lv: 1, line: WEAPONS.bolt.line });
+  for (let i = 0; i < 1500; i++) for (const c of w.choices()) seen.add(c.id);
+  assert.ok(Object.keys(JAMS).every(id => !seen.has(id)));
+  assert.ok(Object.keys(MOODS).every(id => seen.has(id)));
+  const vsOnly = Object.keys(SPECIALS).filter(id => SPECIALS[id].vs);
+  assert.deepEqual(vsOnly.sort(), ['finish', 'hide', 'lure', 'watch']);
+  assert.ok(w.specialPool().every(c => !vsOnly.includes(c.id)));
+  assert.ok(vsOnly.every(id => !seen.has(id)));
+});
+
+test('対戦のカードは、何を育てていても種類ごとの出やすさが変わらない', () => {
+  const share = setup => {
+    const w = new World({ versus: true }), n = {}; setup(w); w.refresh();
+    for (let i = 0; i < 4000; i++) { const t = w.deck(1)[0].type, k = t === 'evolve' || t === 'union' ? 'weapon' : t; n[k] = (n[k] || 0) + 1; }
+    return n;
+  };
+  const total = Object.values(VS.deck).reduce((a, b) => a + b), a = share(() => {}), b = share(w => { w.weapons.laser = 3; w.passives.atk = 4; });
+  for (const k in VS.deck) for (const n of [a, b]) assert.ok(Math.abs(n[k] / 4000 - VS.deck[k] / total) < 0.04, `${k} ${n[k]}`);
+});
+
+test('ストップウォッチ：選んでいるあいだ止まり、敵はたまり、時間がたつと動き出す', () => {
+  const log = [], w = new World({ versus: true, rng: () => 0.5, emit: t => log.push(t) });
+  step(w, 8); w.hp = w.maxHp;
+  assert.equal(w.held, SPECIALS.watch.add);
+  w.specials.watch = 5; w.held = w.holdMax;
+  const e = w.enemies[0], at = [e.x, e.y], t = w.t, n = w.enemies.length;
+  w.choosing = true; step(w, w.holdMax - 0.2);
+  assert.deepEqual([e.x, e.y], at); near(w.t, t); assert.ok(w.enemies.length > n);
+  assert.ok(!log.includes('thaw'));
+  step(w, 1);
+  assert.ok(log.includes('thaw') && w.held === 0 && w.t > t);
+  assert.ok(e.x !== at[0] || e.y !== at[1]);
+  w.choosing = false; step(w, 2);
+  near(w.held, 2 * VS.rewind);
+  w.apply({ type: 'special', id: 'watch', lv: 6 });
+  assert.equal(w.holdMax, SPECIALS.watch.add * 6);
+});
+
+test('止まっていても、敵は限界より多くはたまらない', () => {
+  const w = new World({ versus: true }); w.choosing = true; w.held = 1e9;
+  for (let i = 0; i < 40; i++) { w.incoming('g1', '#48f', Array.from({ length: 60 }, () => ['drone', 0])); step(w, 2); }
+  assert.ok(w.enemies.length <= VS.cap + 2 && w.enemies.length > VS.cap * 0.9, w.enemies.length);
+  assert.ok(w.inbox.length <= VS.cap);
+});
+
+test('届いた敵は送り主の色で出て、倒しても送り返さない。自然に出た敵は送られる', () => {
+  const sent = [], w = versus(); w.emit = (t, ...a) => t === 'send' && sent.push(a[0]);
+  w.incoming('g2', '#48f', [['weaver', 0], ['tank', 1], ['unknown', 0]]); step(w, 0.6);
+  const got = w.enemies.filter(e => e.from === 'g2');
+  assert.deepEqual(got.map(e => [e.kind, e.color, e.big]), [['weaver', '#48f', false], ['tank', '#48f', true]]);
+  for (const e of got) w.damage(e, 1e9);
+  assert.deepEqual(sent, []);
+  w.damage(w.spawn('drone', 300, 0, {}), 1e9);
+  assert.deepEqual(sent, ['drone']);
+});
+
+test('やられると10秒待ち、そのあいだは何も届かず、満タンで戻る', () => {
+  const log = [], w = versus(); w.emit = (t, a) => log.push([t, a]);
+  w.incoming('g3', '#4f8', [['drone', 0], ['drone', 0]]); step(w, 0.3);
+  w.hurt(1e6, { from: 'g3' });
+  assert.equal(w.state, 'down'); assert.equal(w.stats.deaths, 1);
+  assert.deepEqual(log.find(x => x[0] === 'down'), ['down', 'g3']);
+  w.incoming('g3', '#4f8', [['drone', 0]]);
+  assert.equal(VS.down, 10);
+  step(w, VS.down - 0.2);
+  assert.deepEqual([w.state, w.enemies.length, w.inbox.length], ['down', 0, 0]);
+  step(w, 0.4);
+  assert.equal(w.state, 'run'); assert.equal(w.hp, w.maxHp);
+  w.hurt(1e6, {}); assert.equal(w.state, 'run'); // 戻った直後は無敵
+});
+
+test('倒された人の経験値は、レベルいくつ分かで入る', () => {
+  const w = versus(), lv = w.level;
+  w.gift(2); assert.ok(w.level + w.pendingLevels >= lv + 2, `${w.level} ${w.pendingLevels}`);
+});

@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const Dopa = (globalThis.Dopa ??= {});
-  const { WEAPONS, PASSIVES, SPECIALS, UNIONS, UNION_LV, UNION_MUL, SOLO_STEP, STATS, BASE_ATK, GROW_ATK, ACC_MAX, LINES, RANK_AT, ENEMIES, WAVES, WAVE_LEN, MAX_LV } = Dopa;
+  const { WEAPONS, PASSIVES, SPECIALS, MOODS, HEAT, JAMS, VS, UNIONS, UNION_LV, UNION_MUL, SOLO_STEP, STATS, BASE_ATK, GROW_ATK, ACC_MAX, LINES, RANK_AT, ENEMIES, WAVES, WAVE_LEN, MAX_LV } = Dopa;
 
   const TAU = Math.PI * 2;
   const SPAWN_R = 620;
@@ -23,8 +23,8 @@
   const OTHER_TYPE = { counter: 'phys', soul: 'magic' };
 
   class World {
-    constructor({ difficulty = 'auto', practice = false, rng = Math.random, emit = () => {} } = {}) {
-      Object.assign(this, { rng, emit, practice, difficulty });
+    constructor({ difficulty = 'auto', practice = false, versus = false, rng = Math.random, emit = () => {} } = {}) {
+      Object.assign(this, { rng, emit, practice, difficulty, vs: versus });
       const preset = Dopa.DIFFICULTY[difficulty] || Dopa.DIFFICULTY.auto;
       this.adaptive = !preset.kpm;
       this.refKpm = preset.kpm || 110;
@@ -32,7 +32,7 @@
       this.wave = 0;
       this.waveT = 0;
       this.state = 'run'; // run | clear | dead
-      this.endless = false;
+      this.endless = versus; // 対戦は時間で終わるので、最後のボスを倒しても続く
       this.hp = this.maxHp = 100;
       this.level = 1; this.xp = 0;
       this.combo = 0; this.guard = 0; this.guardKeys = 0;
@@ -43,7 +43,13 @@
       this.weapons = { shot: 1 };
       this.passives = {};
       this.evolved = {};
-      this.specials = {};   // 特別強化：{ ID: 持っている数 }。枠は使わない
+      this.specials = versus ? { watch: 1 } : {}; // 特別強化：{ ID: 持っている数 }。枠は使わない
+      this.heat = 0;        // 敵の勢い：挑発で+1、穏便で−1
+      this.mirrors = 0;     // 対戦：持っているリフレクター
+      this.inbox = []; this.inT = 0; // 対戦：相手から届いて、まだ出ていない敵
+      this.choosing = false; // 対戦：アイテムを選んでいる最中か（画面側が書きこむ）
+      this.held = versus ? SPECIALS.watch.add : 0; // 対戦：いま止めていられる残りの秒数
+      this.down = 0; this.wound = null; // 対戦：デスタイマーと、最後に攻撃してきた相手
       this.lineBonus = {};  // 専門誌で足した系統ポイント
       this.fused = {};      // 合体した相手：{ a: b, b: a }。2つで1枠
       this.unions = {};     // 合体の効果：{ 合体のID: true }
@@ -62,7 +68,7 @@
       this.keyTimes = [];
       this.recentKills = [];
       this.sinceLoop = 0; this.sinceChest = 0;
-      this.stats = { keys: 0, misses: 0, kills: 0, score: 0, maxCombo: 0, loops: 0, phrases: 0, perfect: 0, bosses: 0, fevers: 0, dmg: {} };
+      this.stats = { keys: 0, misses: 0, kills: 0, score: 0, maxCombo: 0, loops: 0, phrases: 0, perfect: 0, bosses: 0, fevers: 0, deaths: 0, dmg: {} };
       this.refresh();
       this.planWave();
       // 打ちはじめた瞬間から撃つ相手がいるように、少しだけ置いておく
@@ -82,9 +88,11 @@
       for (const k in this.unions) for (const id of UNIONS[k].of) if (WEAPONS[id].line) pt[WEAPONS[id].line]++;
       for (const k in pt) if (pt[k] > (this.main ? pt[this.main] : 0)) this.main = k;
       const rk = this.ranks = Object.fromEntries(Object.keys(LINES).map(k => [k, RANK_AT.filter(n => pt[k] >= n).length]));
-      const grow = BASE_ATK + GROW_ATK * (this.level - 1), plus = k => Object.keys(this.passives).reduce((n, id) => n + (PASSIVES[id].plus?.[0] === k ? PASSIVES[id].plus[1] * this.passives[id] : 0), 0), ad = grow + p('atk') + plus('ad'), ap = grow + p('mag') + plus('ap'), atkMul = 1 + sp('color') / 100 + this.loopAtk;
+      const mood = this.mood = { count: 1 + HEAT.count * this.heat, dmg: 1 + HEAT.dmg * this.heat, xp: 1 + HEAT.xp * this.heat, atk: HEAT.atk * this.heat };
+      const grow = BASE_ATK + GROW_ATK * (this.level - 1), plus = k => Object.keys(this.passives).reduce((n, id) => n + (PASSIVES[id].plus?.[0] === k ? PASSIVES[id].plus[1] * this.passives[id] : 0), 0), ad = grow + p('atk') + plus('ad'), ap = grow + p('mag') + plus('ap'), atkMul = Math.max(0.3, 1 + (sp('color') + sp('hide') + sp('lure')) / 100 + this.loopAtk + mood.atk);
       // 伸びた分。力こぶ・元気百倍は、お互いの「変換する前の値」から計算する（増え続けないように）
       const up = this.bonus = { atk: Math.round((ad + ap) * atkMul - 2 * BASE_ATK), hp: p('hp') + sp('cover') };
+      up.atk = Math.max(0, up.atk); // 穏便や隠密で攻撃力が下がっても、最大HPは減らさない
       this.maxHp = Math.round(100 + up.hp + (up.atk * sp('brawn')) / 100);
       this.hp = Math.min(this.hp, this.maxHp);
       this.s = {
@@ -99,7 +107,7 @@
         armor: rk.defend >= 2 ? 0.7 : 1,
         area: 1 + pct('area'),
         haste: (1 + pct('haste')) * (rk.speed >= 3 ? 0.75 : 1),
-        xp: 1 + pct('xp') + sp('study') / 100,
+        xp: (1 + pct('xp') + sp('study') / 100) * mood.xp * (this.vs ? VS.xp : 1),
         gauge: 1 + pct('dopa'),
         feverLen: 8 + (this.passives.dopa || 0) + sp('night'),
         regen: p('regen'),
@@ -402,6 +410,8 @@
     }
     kill(e, src) {
       e.dead = true;
+      // 対戦：倒した敵は相手へ飛んでいく。相手から来た敵は、送り返さない
+      if (this.vs && !e.from && (e.xp || e.boss) && e.kind !== 'mini') this.emit('send', e.boss ? 'tank' : e.kind, e.boss || e.big, e);
       if (e.kind === 'shot') { this.emit('pop', e); return; }
       const st = this.stats;
       st.kills++;
@@ -449,7 +459,10 @@
     }
     gainXp(v) {
       // 速い人は敵が多く出るぶん経験値も集まる。強化の回数が増えすぎないようにならす
-      this.xp += v * this.s.xp * (this.fever > 0 ? 1.5 : 1) * Math.pow(Math.min(1, 180 / this.refKpm), 0.75);
+      this.earn(v * this.s.xp * (this.fever > 0 ? 1.5 : 1) * Math.pow(Math.min(1, 180 / this.refKpm), 0.75));
+    }
+    earn(v) {
+      this.xp += v;
       while (this.xp >= this.xpNeed) {
         this.xp -= this.xpNeed;
         this.level++;
@@ -463,10 +476,11 @@
       this.hp = Math.min(this.maxHp, this.hp + n);
       if (this.hp > before) this.emit('heal', this.hp - before, quiet);
     }
-    hurt(n) {
+    hurt(n, by = null) {
       if (this.inv > 0 || this.state !== 'run') return;
       this.inv = 0.45;
-      n = Math.round(n * this.s.armor);
+      if (by?.from) this.wound = { from: by.from, t: this.t };
+      n = Math.round(n * this.s.armor * this.mood.dmg);
       if (!this.practice) this.hp -= n;
       this.emit('hurt', n);
       if (this.ranks.defend >= 3 && this.hp > 0) {
@@ -476,6 +490,7 @@
       }
       if (this.hp > 0) return;
       if (this.specials.revive) return this.revive();
+      if (this.vs) return this.goDown();
       this.hp = 0; this.state = 'dead'; this.emit('dead');
     }
     revive() {
@@ -519,7 +534,7 @@
       const v = roll < 0.18 ? { r: 0.8, hp: 0.55, spd: 1.2, dmg: 0.8, xp: 1 } : roll > 0.95 && this.t > 30 ? { r: 1.45, hp: 3.2, spd: 0.8, dmg: 1.5, xp: 4, big: true } : { r: 1, hp: 1, spd: 1, dmg: 1, xp: 1 };
       const hp = kind === 'shot' ? 1 : k.hp * this.hpScale * v.hp * (k.xp ? this.feel.tough : 1);
       const e = {
-        kind, x, y, hp, max: hp, max0: k.hp * v.hp, r: Math.round(k.r * v.r), big: !!v.big, spd: k.spd * v.spd * (0.9 + this.rng() * 0.2), dmg: Math.round(k.dmg * v.dmg), xp: k.xp * v.xp, color: k.color,
+        kind, x, y, hp, max: hp, max0: k.hp * v.hp, r: Math.round(k.r * v.r), big: !!v.big, spd: k.spd * v.spd * (0.9 + this.rng() * 0.2), dmg: Math.round(k.dmg * v.dmg), xp: k.xp * v.xp, color: this.vs && k.xp ? VS.gray : k.color, from: null,
         glyph: k.glyphs[(this.rng() * k.glyphs.length) | 0] || '', age: 0, flash: 0, slow: 0, pend: 0, kx: 0, ky: 0, stun: 0,
         seed: this.rng() * 100, cd: 1 + this.rng() * 2, orbCd: 0, dot: 0, frail: !!k.frail, dead: false, ar: (k.ar || 0) + (v.big ? 20 : 0), mr: (k.mr || 0) + (v.big ? 20 : 0), ...over,
       };
@@ -530,7 +545,7 @@
       const idx = this.wave, def = WAVES[Math.min(idx, WAVES.length - 1)].boss;
       const dir = 1, a = -0.35; // 左は持ちものの表示に隠れるので、いつも右から来る
       const mult = [0.9, 2, 3.6, 5.6, 8, 15][idx] ?? 12 + (idx - 5) * 6;
-      const hp = 1000 * mult * Math.pow(this.refKpm / 180, 2.25);
+      const hp = 1000 * mult * Math.pow(this.refKpm / 180, 2.25) * (this.vs ? VS.boss : 1);
       const shield = def.final ? 6 : 4;
       this.boss = this.spawn('boss', dir * Math.cos(a) * SPAWN_R, Math.sin(a) * SPAWN_R, {
         hp, max: hp, boss: true, final: !!def.final, stage: 0, name: def.name, glyph: def.glyph, color: def.color, ar: def.ar, mr: def.mr,
@@ -546,11 +561,11 @@
       const now = this.tides.findLast(x => this.waveT >= x[0]);
       if (now !== this.tide) { this.tide = now; if (!this.boss) this.emit('tide', now[1]); }
       const intro = clamp(0.6 + this.t / 90, 0.6, 1);
-      this.spawnBudget += dt * this.spawnRate * intro * (this.boss ? 0.55 : this.tide[2]) * this.feel.count;
+      this.spawnBudget += dt * this.spawnRate * intro * (this.boss ? 0.55 : this.tide[2]) * this.feel.count * this.mood.count * (this.vs ? VS.spawn : 1);
       this.spawnBudget = Math.min(60, this.spawnBudget);
       const mix = WAVES[Math.min(this.wave, WAVES.length - 1)].mix;
       const total = Object.values(mix).reduce((a, b) => a + b, 0);
-      while (this.spawnBudget > 0 && this.enemies.length < 230) {
+      while (this.spawnBudget > 0 && this.enemies.length < (this.vs ? VS.cap : 230)) {
         let r = this.rng() * total, kind = 'drone';
         for (const k in mix) { r -= mix[k]; if (r <= 0) { kind = k; break; } }
         this.spawnBudget -= ENEMIES[kind].hp;
@@ -561,7 +576,7 @@
       if (this.swarmT <= 0 && !this.boss) { // 一方向からの群れ
         this.swarmT = 24 - Math.min(10, this.t / 45);
         const a = Math.PI + this.rng() * Math.PI, n = Math.round((4 + this.t / 35) * clamp(this.refKpm / 180, 0.6, 2));
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < n && !(this.vs && this.enemies.length >= VS.cap); i++) {
           const b = a + (this.rng() - 0.5) * 0.5, d = SPAWN_R + this.rng() * 120;
           this.spawn('swift', Math.cos(b) * d, Math.sin(b) * d);
         }
@@ -615,7 +630,7 @@
       const d = Math.hypot(e.x, e.y) || 1, ux = e.x / d, uy = e.y / d;
       for (let i = 0; i < n; i++) {
         const o = (i - (n - 1) / 2) * 26;
-        this.spawn('shot', ux * (d - e.r) - uy * o, uy * (d - e.r) + ux * o, { age: 0.2 });
+        this.spawn('shot', ux * (d - e.r) - uy * o, uy * (d - e.r) + ux * o, { age: 0.2, ...(e.from ? { from: e.from, color: e.color } : {}) });
       }
       this.emit('enemyShot', e);
     }
@@ -636,7 +651,14 @@
 
     // ---- 毎フレーム ----
     step(dt) {
+      if (this.state === 'down') { if ((this.down -= dt) <= 0) this.comeBack(); return; }
       if (this.state !== 'run') return;
+      if (this.vs) {
+        this.receive(dt);
+        // ストップウォッチ：選んでいるあいだ、残りの秒数だけ止まる。敵はそのあいだも、まわりにたまっていく
+        if (this.choosing && this.held > 0) { if ((this.held -= dt) <= 0) { this.held = 0; this.emit('thaw'); } this.updateSpawns(dt); return; }
+        if (!this.choosing) this.held = Math.min(this.holdMax, this.held + dt * VS.rewind);
+      }
       this.t += dt;
       if (this.adaptive && this.t > 6) {
         const now = this.kpm;
@@ -661,6 +683,42 @@
       this.bullets = this.bullets.filter(b => b.life > 0);
       this.missiles = this.missiles.filter(m => m.life > 0);
       if (this.target?.dead) this.target = this.targets(1)[0] || null;
+    }
+    // ---- 対戦 ----
+    get holdMax() { return (this.specials.watch || 0) * SPECIALS.watch.add; }
+    // 相手が倒した敵が届く。list は [[種類, 大きいか], …]。やられているあいだは受け取らない
+    incoming(from, color, list) {
+      if (this.state !== 'run') return;
+      const a = this.rng() * TAU; // まとめて届いたものは、同じ方向から来る
+      for (const [kind, big] of list) if (this.inbox.length < VS.cap) this.inbox.push({ from, color, kind, big, a });
+    }
+    receive(dt) {
+      if (!this.inbox.length || (this.inT -= dt) > 0 || this.enemies.length >= VS.cap) return;
+      this.inT = 0.09;
+      const m = this.inbox.shift(), a = m.a + (this.rng() - 0.5) * 0.6, k = ENEMIES[m.kind];
+      if (!k?.xp) return;
+      const e = this.spawn(m.kind, Math.cos(a) * SPAWN_R, Math.sin(a) * SPAWN_R, { from: m.from, color: m.color });
+      if (m.big && !e.big) { e.big = true; e.r = Math.round(k.r * 1.45); e.hp = e.max = k.hp * this.hpScale * 3.2; e.max0 = k.hp * 3.2; e.dmg = Math.round(k.dmg * 1.5); e.xp = k.xp * 4; }
+      this.emit('arrive', e);
+    }
+    // やられた：画面の敵を消して、デスタイマーが終わるのを待つ
+    goDown() {
+      const by = this.wound && this.t - this.wound.t < 8 ? this.wound.from : null;
+      this.state = 'down'; this.down = VS.down; this.hp = 0; this.combo = 0; this.fever = 0; this.wound = null;
+      this.stats.deaths++;
+      for (const e of this.enemies) if (!e.dead) { e.dead = true; this.emit('pop', e); }
+      if (this.boss) { this.boss = null; this.waveT = WAVE_LEN - 20; this.emit('bossGone'); } // ボスは、戻って20秒後にまた来る
+      this.enemies = []; this.inbox = []; this.bullets = []; this.missiles = []; this.links = []; this.prey = this.target = null;
+      this.emit('down', by);
+    }
+    comeBack() {
+      this.state = 'run'; this.down = 0; this.hp = this.maxHp; this.inv = 3; this.held = this.holdMax;
+      this.emit('back');
+    }
+    // だれかが倒されたときにもらう経験値。n はレベルいくつ分か
+    gift(n) {
+      let left = n;
+      while (left > 0) { const k = Math.min(1, left); left -= k; this.earn(this.xpNeed * k); }
     }
     updateEnemies(dt) {
       const frost = this.weapons.frost ? this.weapon('frost') : null, cold = frost ? this.hit('frost', true) : 0;
@@ -688,7 +746,7 @@
         this.moveEnemy(e, dt);
         const d = Math.hypot(e.x, e.y) || 1;
         if (e.kind === 'gold' || e.dead || d >= e.r + CORE_R) continue;
-        this.hurt(e.dmg);
+        this.hurt(e.dmg, e);
         if (this.state !== 'run') return;
         if (e.frail) { e.dead = true; this.emit('pop', e); continue; }
         const kick = e.boss ? 520 : e.kind === 'tank' ? 420 : 560;
@@ -948,8 +1006,19 @@
       if ((c.type === 'weapon' || c.type === 'passive') && c.lv > 1 && (c.lv < MAX_LV || (this.solo && c.type === 'weapon')) && this.rng() < this.s.lucky) { c.lv++; c.step = 2; }
       return c;
     }
+    // 敵の勢いのカード。上げすぎたときは、穏便が出やすくなる
+    moods() { return Object.keys(MOODS).filter(id => this.heat + MOODS[id].step >= HEAT.min && this.heat + MOODS[id].step <= HEAT.max).map(id => ({ type: 'mood', id, w: id === 'taunt' ? 0.8 : this.heat > 0 ? 0.6 + 0.4 * this.heat : 0.25 })); }
+    // 対戦のカード：どの種類を育てていても、出やすさは変わらない
+    deck(n) {
+      const all = [...this.evolutions(), ...this.unionable(), ...this.pool(), ...this.moods(), ...Object.keys(JAMS).map(id => ({ type: 'jam', id })), ...this.specialPool().filter(c => SPECIALS[c.id].vs)];
+      const group = c => (c.type === 'evolve' || c.type === 'union' ? 'weapon' : c.type), size = {};
+      for (const c of all) size[group(c)] = (size[group(c)] || 0) + 1;
+      for (const c of all) c.w = VS.deck[group(c)] / size[group(c)];
+      return this.pick(all, n).map(c => this.lucky(c));
+    }
     choices(n = this.s.choices) {
-      const pool = this.pool();
+      if (this.vs) return this.deck(n);
+      const pool = [...this.pool(), ...(this.main ? this.moods() : [])];
       // 最初の1回は各系統の武器を1つずつ見せて、方針を決めてもらう
       const out = this.main || this.solo ? [...this.evolutions(), ...this.unionable()].slice(0, n - 1) : Object.keys(LINES).map(k => this.pick(pool.filter(c => c.type === 'weapon' && c.line === k), 1)[0]).filter(Boolean);
       // 一本槍の武器は、いつでも上げられる
@@ -982,7 +1051,10 @@
           if (c.id === 'major') { const k = c.line || this.main; this.lineBonus[k] = (this.lineBonus[k] || 0) + SPECIALS.major.add; }
           if (c.id === 'cover') { this.refresh(); this.heal(this.maxHp); }
           if (c.id === 'night') this.gauge = GAUGE_MAX;
+          if (c.id === 'watch') this.held += SPECIALS.watch.add;
           break;
+        case 'mood': this.heat = clamp(this.heat + MOODS[c.id].step, HEAT.min, HEAT.max); break;
+        case 'jam': if (JAMS[c.id].self) this.mirrors++; else this.emit('jam', c.id); break;
         case 'heal': this.heal(40); break;
         case 'gauge': this.gauge = GAUGE_MAX; break;
         case 'score': this.stats.score += 3000; break;
@@ -1000,6 +1072,7 @@
     }
     specialPool() {
       return Object.keys(SPECIALS).filter(id => {
+        if (SPECIALS[id].vs && !this.vs) return false;
         if (id === 'solo' && this.slotsUsed(this.weapons) < 2) return false;
         if ((id === 'brawn' && this.bonus.atk < 20) || (id === 'vigor' && this.bonus.hp < 20)) return false; // 変換するものがまだない
         return (id !== 'major' || this.main) && (this.specials[id] || 0) < SPECIALS[id].max;
